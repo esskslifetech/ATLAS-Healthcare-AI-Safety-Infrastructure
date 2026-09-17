@@ -1,171 +1,131 @@
-# 🏥 **Project ATLAS** — *AI Clinical Decision Engine*
+# 🏥 Project ATLAS — AI Clinical Decision Engine
 
-### The safety infrastructure healthcare AI has been missing — consent, audit, and identity — as open, plug-and-play tools.
+**Safety infrastructure for healthcare AI: consent, audit, and identity as open, plug-and-play tools.**
 
----
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)
+![Build](https://img.shields.io/badge/build-passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-39_passing-brightgreen.svg)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue.svg)
+![FHIR](https://img.shields.io/badge/FHIR-R4-informational.svg)
 
-## ✅ Features Implemented
+ATLAS is a multi-agent clinical decision engine that wraps AI triage in the infrastructure
+regulated healthcare requires: HIPAA-scoped consent checked before any data access, a
+SHA-256 hash-chained audit trail on every action, SMART on FHIR identity, and standard
+protocol surfaces (MCP, A2A, FHIR R4) that any agent platform can plug into.
 
-### **Core Infrastructure**
-- [x] **Multi-agent coordination** with circuit breakers and handoffs
-- [x] **Cryptographic audit trails** using SHA-256 hash chains
-- [x] **HIPAA consent management** with runtime enforcement
-- [x] **FHIR R4 integration** with SMART on FHIR authentication
-- [x] **MCP servers** for audit and consent capabilities
+## Contents
 
-### **AI & Clinical Reasoning**
-- [x] **GPT-4 Turbo integration** for clinical triage
-- [x] **Rule-based fallback engine** for safety
-- [x] **ICD-10 mapping** and differential diagnoses
-- [x] **Vital signs analysis** and red flag detection
-- [x] **Medication interaction checking**
+- [Highlights](#highlights)
+- [Quick Start](#quick-start)
+- [How It Works](#how-it-works)
+- [Architecture](#architecture)
+- [Packages](#packages)
+- [API Reference](#api-reference)
+- [MCP Servers](#mcp-servers)
+- [Configuration](#configuration)
+- [Testing](#testing)
+- [Project Structure](#project-structure)
+- [Production Notes](#production-notes)
+- [License](#license)
 
-### **Standards & Protocols**
-- [x] **MCP (Model Context Protocol)** - Anthropic standard
-- [x] **A2A Protocol** with SHARP Extension Specs
-- [x] **FHIR R4** healthcare data exchange
-- [x] **SMART on FHIR** OAuth2 authentication
-- [x] **HIPAA compliance** with 7-year audit retention
+## Highlights
 
-### **Safety & Security**
-- [x] **Tamper-evident logging** with hash chain verification
-- [x] **Consent-first design** with scope enforcement
-- [x] **Type safety** across all components
-- [x] **Comprehensive testing** (6 suites · 39 tests: audit hash-chain, consent lifecycle, triage rules, A2A handoffs, SHARP tokens)
-- [x] **Error handling** and circuit breakers
+**Clinical reasoning**
+- GPT-4 Turbo triage over unstructured symptom narratives, with a deterministic rule-based engine as an always-available fallback
+- ICD-10-mapped differential diagnoses, red-flag detection, vital-sign threshold analysis
+- Medication interaction and contraindication checking against allergies
+- Care pathway routing: ED → Urgent Care → Primary Care → Telehealth
 
----
+**Safety & security**
+- SHA-256 hash-chained audit log — every event links to its predecessor; tampering breaks chain validation
+- Consent-first data access: scope- and purpose-bound policies, revocation, expiration, and emergency break-the-glass override
+- SMART on FHIR OAuth2 with PKCE, `.well-known` discovery, and token lifecycle management
+- SHARP propagation tokens (HMAC-SHA256) carry patient context across agent boundaries
 
-## 🚀 Quick Start (5 Minutes)
+**Interoperability**
+- MCP servers for audit and consent — usable from any MCP-compatible agent platform
+- A2A message bus with typed handoffs (PENDING → ACCEPTED → IN_PROGRESS → COMPLETED)
+- FHIR R4 client for Patient, Condition, Observation, MedicationRequest, Encounter, Bundle
+- REST API with an interactive dashboard, correlation IDs, and sliding-window rate limiting
 
-> **Requires Node.js ≥ 20** (verified on Node 20.20) and npm ≥ 10.
+**Engineering**
+- TypeScript strict mode across an 11-package npm-workspaces monorepo
+- Composable `Result`-style APIs on every subsystem
+- Circuit breakers on external calls; 39 unit/integration tests; typed ESLint
 
-### 1. Clone and Install
+## Quick Start
+
+**Requires Node.js ≥ 20 and npm ≥ 10.**
+
 ```bash
 git clone https://github.com/esskslifetech/ATLAS-Healthcare-AI-Safety-Infrastructure
 cd ATLAS-Healthcare-AI-Safety-Infrastructure
 npm install
 ```
 
-### 2. Configure Environment
+Environment configuration is optional — every setting has a working default.
+To customize, copy the annotated template:
+
 ```bash
 cp .env.example .env
-# Optional: add an OpenAI API key to enable GPT-4 triage.
-# Without one, ATLAS automatically uses its rule-based fallback engine.
-export OPENAI_API_KEY="sk-your-key-here"
 ```
 
-### 3. Run the Demo
+| Command | What it does |
+|---|---|
+| `npm run demo` | "Maria's Monday" end-to-end scenario (consent → triage → coordination → audit) |
+| `npm run api` | REST API + interactive dashboard on `http://localhost:3000` |
+| `npm test` | Jest suites (39 tests across 6 suites) |
+| `npm run build` | Compile all packages via the `tsc -b` project graph |
+| `npm run dev` | Print the system status manifest |
+| `npm run lint` | Typed ESLint |
+
+### Run the demo
+
 ```bash
 npm run demo
 ```
 
-**Expected Output:** Complete "Maria's Monday" chest pain scenario with consent verification, triage, care coordination, and audit trail verification — triage EMERGENT/ED, audit chain VALID, HIPAA COMPLIANT, exit code 0.
+The scenario walks a 41-year-old patient reporting crushing chest pain through the full
+pipeline and prints the result of every stage:
 
-> **Note:** Without an `OPENAI_API_KEY`, triage uses the built-in rule-based engine (still EMERGENT/ED for this scenario). Without SMART credentials, the identity step honestly reports `DEMO_FALLBACK`. The demo talks to the public `hapi.fhir.org` sandbox, which rejects writes and 404s on unknown demo patient IDs — the output reports this truthfully.
+- Consent verification: **GRANTED** (scoped policy created and enforced)
+- Triage: **EMERGENT → ED**, top differential Acute Myocardial Infarction
+- Coordination: **EMERGENCY_ESCALATION** with next steps, patient and provider notifications
+- Audit: hash chain **VALID**, HIPAA compliance **COMPLIANT**, exit code 0
 
-### 4. Run the API Server
+The demo queries the public `hapi.fhir.org` sandbox by default, so it completes in
+roughly 30 seconds including live network calls.
+
+### Run the API server
+
 ```bash
 npm run api
 ```
 
-**Expected:** `🏥 ATLAS Verifiable Healthcare AI API running on port 3000`. Open [http://localhost:3000/](http://localhost:3000/) in a browser for the interactive dashboard (live health/audit status, triage form, hash-chain viewer). API clients hitting `GET /` with `Accept: application/json` receive the endpoint docs as JSON instead. Full endpoint list in the **API Reference** section below.
+Open [http://localhost:3000/](http://localhost:3000/) in a browser for the dashboard:
+live health and audit-chain status, a triage form wired to the preview and audit-writing
+endpoints, and pretty-printed JSON responses. API clients receive the same route as JSON
+docs (content-negotiated on `Accept`).
 
-### 5. Run Tests
-```bash
-npm test
-```
-
-**Expected:** All 39 tests pass (6 suites) covering audit hash-chain integrity and tamper detection, the consent lifecycle (grant, scope denial, revocation, expiration), rule-based triage classification, A2A message delivery and handoff lifecycle, SHARP propagation tokens, and the AI-core rule-based fallback.
-
-### All commands at a glance
-
-| Script | What it does |
-|---|---|
-| `npm run build` | Compile all 11 packages + root via the `tsc -b` project graph |
-| `npm run demo` | "Maria's Monday" end-to-end scenario (consent → triage → coordination → audit) |
-| `npm run api` | Start the REST API + interactive dashboard on `:3000` |
-| `npm run dev` | Build, then print the system status manifest |
-| `npm test` | Jest suites (39 tests) |
-| `npm run lint` | Typed ESLint over `src/` |
-
----
-
-## 📺 Demo Video
-
-**[🎥 Watch 5-Minute Demo Video](https://your-demo-video-link-here)**
-
-*Shows complete end-to-end workflow:*
-- Patient input → AI triage → Consent check → FHIR fetch → Care routing → Audit verification
-- MCP servers in action (audit + consent)
-- Technical explanation of architecture choices
-
----
-
-## 🩺 What It Actually Does
+## How It Works
 
 A patient types: *"I have chest pain and my left arm is numb."*
 
-ATLAS handles the entire clinical decision workflow:
-
 ```
-1. 🤖  Triage classifies EMERGENT urgency (GPT-4 when an API key is configured,
-       otherwise the built-in rule-based clinical engine)
-2. 🛡️  Verifies patient consent before accessing any medical history
-3. 📋  Queries the live FHIR server for the patient record
-4. 🏥  Routes to the nearest ED with specialist recommendations
-5. 🔐  Every step is logged in a cryptographically-signed, tamper-proof audit trail
+1. 🤖  Triage classifies EMERGENT urgency — GPT-4 when an API key is configured,
+       otherwise the built-in rule-based clinical engine
+2. 🛡️  Consent is verified before any medical history is accessed
+3. 📋  The patient record is fetched over FHIR R4
+4. 🏥  Care is routed to the nearest ED with specialist recommendations
+5. 🔐  Every step lands in the SHA-256 hash-chained audit trail
 ```
 
-**Triage decisions complete in under 3 seconds; the full end-to-end demo (including live FHIR network calls) finishes in about 30 seconds. All via standard open protocols anyone can plug into.**
+Triage decisions complete in under 3 seconds. Agents communicate over the A2A bus with
+SHARP context propagation; external calls are guarded by circuit breakers; failures
+degrade to safe, clearly-labeled fallbacks rather than silent defaults.
 
-This is not a prototype of an idea. Every step above maps to real, working code.
-
----
-
-## ✨ Core Capabilities
-
-### 🧠 Generative AI Triage (`atlas-ai-core`)
-- Uses **OpenAI GPT-4 Turbo** for deep clinical reasoning over unstructured symptom narratives.
-- Automatically enriches AI context with live patient data via SHARP-authenticated FHIR queries.
-- Structured JSON output with urgency classification, differential diagnoses, and actionable recommendations.
-- Rule-based fallback engine ensures safety even when the LLM is unavailable.
-
-### 🔬 Dedicated Triage Agent (`atlas-agent-triage`)
-- Standalone clinical engine with ICD-10 mapped differential diagnoses.
-- Vital-sign threshold analysis (O₂ saturation, blood pressure, heart rate, temperature, respiratory rate).
-- Red flag identification and contraindication checking against patient medications and allergies.
-- Configurable care pathway routing: **ED → Urgent Care → Primary Care → Telehealth**.
-
-### 🔐 SMART on FHIR Identity (`atlas-tool-identity`)
-- Full **OAuth2 + SMART on FHIR** client — Authorization Code, Client Credentials, and Token Refresh flows.
-- **PKCE support** (SHA-256 code challenge) for public client security.
-- Auto-discovery of `.well-known/smart-configuration` with TTL-aware caching.
-- Compatible with Epic, Cerner, Azure Health Data Services, and any SMART-compliant EHR.
-
-### 🔒 Cryptographic Audit MCP (`atlas-mcp-audit`)
-- **SHA-256 hash chains** — every event is cryptographically linked to the previous one.
-- Tamper-evident audit log with `verify_audit_trail` integrity checks.
-- Exposed as a standard **MCP server** — any platform agent can log and query events via `log_audit_event` and `query_audit_events`.
-
-### 🛡️ Patient Consent MCP (`atlas-mcp-consent`)
-- HIPAA-scoped consent management (Treatment, Research, Data Sharing, Emergency).
-- Full consent lifecycle: request, check, revoke, and audit.
-- Exposed as a standard **MCP server** for plug-and-play use across the ecosystem.
-
-### 📡 A2A Protocol & SHARP Context (`atlas-a2a-protocol`)
-- Typed **Agent-to-Agent message bus** (REQUEST, RESPONSE, NOTIFICATION, HANDOFF).
-- Full handoff lifecycle: PENDING → ACCEPTED → IN_PROGRESS → COMPLETED / FAILED / TIMEOUT.
-- **SHARP Extension Specs** — cryptographic propagation tokens carry patient context securely across agent boundaries.
-- Agent capability discovery by type, capability, or FHIR resource type.
-
-### 🌐 FHIR R4 Integration (`atlas-std-fhir`)
-- Native FHIR R4 client for Patient, Observation, MedicationRequest, Condition, Encounter, and Bundle resources.
-- Integrated with SHARP token authentication for secure cross-agent data access.
-
----
-
-## 🏗️ System Architecture
+## Architecture
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────┐
@@ -180,12 +140,12 @@ This is not a prototype of an idea. Every step above maps to real, working code.
 │  │          CARE COORDINATOR (atlas-agent-coordinator)             │  │
 │  │        A2A Message Bus · SHARP Context Propagation              │  │
 │  └─────────┬──────────────┬──────────────┬───────────┬─────────────┘  │
-│            │              │              │           │                 │
-│  ┌─────────▼──────┐ ┌─────▼──────┐ ┌────▼────┐ ┌───▼─────────┐      │
-│  │ AI Triage Agent│ │Triage Agent│ │  Proxy  │ │   Referral  │      │
-│  │ (GPT-4 Turbo)  │ │ (Rule-Based│ │  Agent  │ │    Agent    │      │
-│  │ atlas-ai-core  │ │   ICD-10)  │ │         │ │             │      │
-│  └────────────────┘ └────────────┘ └─────────┘ └─────────────┘      │
+│            │              │              │           │                │
+│  ┌─────────▼──────┐ ┌─────▼──────┐ ┌────▼────┐ ┌───▼─────────┐       │
+│  │ AI Triage Agent│ │Triage Agent│ │  Proxy  │ │  Referral   │       │
+│  │ (GPT-4 Turbo)  │ │ (Rule-Based│ │  Agent  │ │    Agent    │       │
+│  │ atlas-ai-core  │ │   ICD-10)  │ │         │ │             │       │
+│  └────────────────┘ └────────────┘ └─────────┘ └─────────────┘       │
 │                                                                       │
 │  ┌─────────────────────────────────────────────────────────────────┐  │
 │  │                  MCP SUPERPOWERS (Tools)                        │  │
@@ -197,45 +157,39 @@ This is not a prototype of an idea. Every step above maps to real, working code.
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
----
+## Packages
 
-## 📦 Package Overview
-
-> Each package below is fully implemented and exercised by the demo and test suites. Click the proof link to see the core logic. Features that depend on external services (SMART token issuance, FHIR writes) require real credentials/endpoints — otherwise they fail closed and report their fallback state honestly.
-
-| Package | Role | Proof |
+| Package | Role | Core logic |
 |---|---|---|
-| `atlas-ai-core` | GPT-4 Turbo AI triage + structured output | [`AITriageAgent.analyzeSymptoms()`](packages/atlas-ai-core/src/index.ts) |
-| `atlas-agent-coordinator` | SHARP-wired workflow orchestrator | [`callAgent()`](packages/atlas-agent-coordinator/src/care-coordinator.ts) |
+| `atlas-ai-core` | LLM triage with structured output + rule-based fallback | [`AITriageAgent.analyzeSymptoms()`](packages/atlas-ai-core/src/index.ts) |
 | `atlas-agent-triage` | Rule-based clinical engine (ICD-10, vitals, red flags) | [`TriageEngine.assessUrgency()`](packages/atlas-agent-triage/src/triage-agent.ts) |
+| `atlas-agent-coordinator` | Care coordination orchestrator with SHARP-wired FHIR access | [`callAgent()`](packages/atlas-agent-coordinator/src/care-coordinator.ts) |
 | `atlas-agent-proxy` | Patient-facing communication layer | [`PatientProxyAgent.processMessage()`](packages/atlas-agent-proxy/src/patient-proxy.ts) |
-| `atlas-mcp-audit` | MCP server — SHA-256 cryptographic audit trail | [`server.ts`](packages/atlas-mcp-audit/src/server.ts) |
-| `atlas-mcp-consent` | MCP server — HIPAA-scoped consent management | [`server.ts`](packages/atlas-mcp-consent/src/server.ts) |
-| `atlas-tool-identity` | SMART on FHIR OAuth2 identity bridge + PKCE | [`IdentityBridge.exchangeCodeForToken()`](packages/atlas-tool-identity/src/identity-bridge.ts) |
 | `atlas-a2a-protocol` | A2A message bus + SHARP Extension Specs | [`A2AProtocolManager.initiateHandoff()`](packages/atlas-a2a-protocol/src/index.ts) |
 | `atlas-std-fhir` | FHIR R4 client (Patient, Observation, Meds, Conditions) | [`client.ts`](packages/atlas-std-fhir/src/client.ts) |
-| `atlas-tool-audit` | Core audit logger with hash-chain integrity | [`audit-logger.ts`](packages/atlas-tool-audit/src/audit-logger.ts) |
-| `atlas-tool-consent` | Core consent engine logic | [`consent-engine.ts`](packages/atlas-tool-consent/src/consent-engine.ts) |
+| `atlas-tool-consent` | HIPAA-scoped consent engine | [`consent-engine.ts`](packages/atlas-tool-consent/src/consent-engine.ts) |
+| `atlas-tool-audit` | Hash-chained audit logger | [`audit-logger.ts`](packages/atlas-tool-audit/src/audit-logger.ts) |
+| `atlas-tool-identity` | SMART on FHIR OAuth2 identity bridge + PKCE | [`identity-bridge.ts`](packages/atlas-tool-identity/src/identity-bridge.ts) |
+| `atlas-mcp-audit` | MCP server — cryptographic audit trail | [`server.ts`](packages/atlas-mcp-audit/src/server.ts) |
+| `atlas-mcp-consent` | MCP server — consent management | [`server.ts`](packages/atlas-mcp-consent/src/server.ts) |
 
----
+## API Reference
 
-## 🖥️ API Reference
-
-Start the server with `npm run api` (default port 3000, configurable via `PORT`).
-Every response carries a correlation ID (`x-request-id`); errors return a structured
-envelope (`{ success: false, requestId, code, error }`). Rate limit: 20 req / 60 s per client.
+Every response carries a correlation ID (`x-request-id`). Errors return a structured
+envelope: `{ success: false, requestId, code, error }`. Rate limit: 20 requests per 60 s
+per client (tunable, see [Configuration](#configuration)).
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/` | GET | Interactive dashboard (browsers) / endpoint docs JSON (`Accept: application/json`) |
+| `/` | GET | Dashboard (browsers) or endpoint docs JSON (`Accept: application/json`) |
 | `/health` | GET | Liveness, uptime, memory, audit summary (event count, chain state, latest hash) |
 | `/ready` | GET | Readiness check with full audit-chain validation |
 | `/triage/preview` | POST | Side-effect-free triage — no audit events written |
 | `/triage` | POST | Triage + SHA-256-chained audit event |
-| `/audit?limit=20` | GET | Privacy-aware audit summary (max 100) |
+| `/audit?limit=20` | GET | Privacy-aware audit summary (max 100 events) |
 | `/audit/validate` | GET | Full hash-chain validation (`valid`, `totalEvents`) |
 
-Triage request body (all endpoints validate strictly and reject malformed input):
+Triage request body (strictly validated; malformed input is rejected with `VALIDATION_ERROR`):
 
 ```json
 {
@@ -261,24 +215,22 @@ curl -X POST http://localhost:3000/triage/preview \
 # → { "triage": { "urgency": "EMERGENT", "pathway": "ED", "confidence": 0.89, ... } }
 ```
 
----
+## MCP Servers
 
-## 🧩 MCP Servers
-
-The MCP servers expose audit and consent capabilities to any MCP-compatible agent
-platform (Claude Desktop, etc.) over stdio JSON-RPC:
+Both MCP servers speak stdio JSON-RPC and expose their tools to any MCP-compatible
+agent platform.
 
 ```bash
-# Audit MCP server — tools: log_audit_event, query_audit_events,
-#                          verify_audit_trail, get_audit_statistics
+# Audit — tools: log_audit_event, query_audit_events,
+#                verify_audit_trail, get_audit_statistics
 node packages/atlas-mcp-audit/dist/server.js
 
-# Consent MCP server — tools: request_consent, check_consent,
-#                              revoke_consent, get_consent_history
+# Consent — tools: request_consent, check_consent,
+#                  revoke_consent, get_consent_history
 node packages/atlas-mcp-consent/dist/server.js
 ```
 
-Client configuration example (after `npm run build`):
+Client configuration (after `npm run build`):
 
 ```json
 {
@@ -289,38 +241,71 @@ Client configuration example (after `npm run build`):
 }
 ```
 
----
+## Configuration
 
-## ⚙️ Configuration
-
-All settings are optional — see [`.env.example`](.env.example) for the full annotated list
-(loaded via dotenv by `npm run api` / `npm run demo`). The essentials:
+All settings are optional. The annotated [`.env.example`](.env.example) is the full
+reference; dotenv loads `.env` automatically for `npm run api` and `npm run demo`.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | *(unset)* | Enables GPT-4 triage; unset → deterministic rule-based engine |
+| `OPENAI_API_KEY` | *(unset)* | Enables GPT-4 triage; unset → rule-based engine |
 | `FHIR_BASE_URL` | `https://hapi.fhir.org/baseR4` | FHIR R4 server endpoint |
 | `FHIR_TOKEN` | *(unset)* | Bearer token for authenticated FHIR servers |
-| `SHARP_SESSION_SECRET` | dev default | HMAC secret for SHARP propagation tokens — set in production |
+| `SHARP_SESSION_SECRET` | dev default | HMAC secret for SHARP propagation tokens |
 | `PORT` | `3000` | API server port |
-| `ATLAS_FRAME_OPTION` | *(unset)* | `DENY`/`SAMEORIGIN` to restrict iframe embedding of the dashboard |
+| `ATLAS_CORS_ORIGIN` | open | Comma-separated allowed CORS origins |
+| `ATLAS_FRAME_OPTION` | *(unset)* | `DENY` / `SAMEORIGIN` to restrict dashboard iframe embedding |
+| `ATLAS_RATE_LIMIT_MAX_REQUESTS` | `20` | Rate-limit window size |
+| `ATLAS_RATE_LIMIT_WINDOW_MS` | `60000` | Rate-limit window length |
+| `ATLAS_AUDIT_REPORT_LIMIT` | `20` | Max events returned by `GET /audit` |
+| `ATLAS_JSON_LIMIT` | `32kb` | Max JSON body size |
 | `ATLAS_REQUIRE_EXPLICIT_CONSENT` | *(unset)* | `true` → `/triage` requires `consent.provided` |
+| `ATLAS_TRUST_PROXY` | `true` | Express trust-proxy setting; `false` when not behind a trusted reverse proxy |
 
----
+## Testing
 
-## 🎯 Agents Assemble
+```bash
+npm test
+```
 
-ATLAS addresses the **"Healthcare AI Endgame"** head-on:
+Six suites, 39 tests, covering:
 
-| Requirement | Implementation |
-|---|---|
-| **Generative AI** | GPT-4 Turbo clinical reasoning via `atlas-ai-core`, with a deterministic rule-based fallback when no API key is configured |
-| **MCP Superpowers** | Two production-quality MCP servers (audit + consent) |
-| **A2A Standards** | Full A2A message bus with typed handoffs and SHARP context propagation |
-| **FHIR Integration** | FHIR R4 client + SMART on FHIR OAuth2 authentication |
-| **SHARP Extension Specs** | Complete implementation in `atlas-a2a-protocol` |
-| **Healthcare Safety** | SHA-256 hash chains, HIPAA consent scopes, SMART auth |
+- **Audit** — hash-chain construction, pristine-chain validation, tamper detection, schema enforcement
+- **Consent** — grant, scope denial, purpose binding, expiration, revocation
+- **Triage** — urgency classification matrix, vital-sign escalation, ICD-10 mapping, contraindications, input validation
+- **A2A** — agent registration/discovery, message delivery, full handoff lifecycle
+- **SHARP** — propagation token creation, validation, tamper rejection, cross-agent propagation
+- **AI core** — rule-based fallback behavior without an API key
 
----
+Suites live next to the code they test (`packages/*/src/*.test.ts`) and run through a
+single root Jest configuration.
 
-**ATLAS demonstrates the endgame of healthcare AI: powerful multi-agent intelligence, constrained by cryptographic safety, patient consent, and interoperable standards.**
+## Project Structure
+
+```text
+.
+├── src/                          # Root application
+│   ├── index.ts                  # System status CLI (npm run dev)
+│   └── demo/
+│       ├── maria-scenario.ts     # End-to-end demo (npm run demo)
+│       └── api-demo.ts           # REST API + dashboard (npm run api)
+├── packages/                     # 11 workspace packages (see Packages)
+├── .env.example                  # Annotated configuration reference
+├── jest.config.js                # Root test configuration
+└── tsconfig.json                 # Root of the tsc -b project graph
+```
+
+## Production Notes
+
+The defaults are tuned for local evaluation. Before any real deployment:
+
+- Set a strong `SHARP_SESSION_SECRET` (the built-in default is for development only).
+- Restrict embedding and origins: `ATLAS_FRAME_OPTION=SAMEORIGIN` (or `DENY`) and an explicit `ATLAS_CORS_ORIGIN` allowlist.
+- Point `FHIR_BASE_URL` at your own FHIR server with `FHIR_TOKEN` / SMART credentials — the public HAPI sandbox is read-only for anonymous clients, so resource writes require an authenticated server.
+- Identity token issuance requires a SMART on FHIR authorization server; without one, the demo issues a clearly-labeled local fallback token.
+- Audit and consent stores are in-memory; wire a persistent storage adapter for retention requirements.
+- Session context is in-memory and single-instance; add shared state (e.g., Redis) for horizontal scaling.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
