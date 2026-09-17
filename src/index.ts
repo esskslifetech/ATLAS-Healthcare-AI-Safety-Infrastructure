@@ -274,7 +274,7 @@ if (require.main === module) {
   console.log(`🏥 ${ATLAS_NAME} v${ATLAS_VERSION}`);
   console.log(JSON.stringify(atlas.getSystemStatus(), null, 2));
   console.log('\nRun the end-to-end scenario with: npm run demo');
-  console.log('Start the API server with:       node -r ts-node/register src/demo/api-demo.ts');
+  console.log('Start the API server with:       npm run api');
   // Subsystems may keep timers/handles alive; the CLI is informational, so exit.
   process.exit(0);
 }

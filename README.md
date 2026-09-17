@@ -38,6 +38,8 @@
 
 ## 🚀 Quick Start (5 Minutes)
 
+> **Requires Node.js ≥ 20** (verified on Node 20.20) and npm ≥ 10.
+
 ### 1. Clone and Install
 ```bash
 git clone https://github.com/esskslifetech/ATLAS-Healthcare-AI-Safety-Infrastructure
@@ -62,12 +64,30 @@ npm run demo
 
 > **Note:** Without an `OPENAI_API_KEY`, triage uses the built-in rule-based engine (still EMERGENT/ED for this scenario). Without SMART credentials, the identity step honestly reports `DEMO_FALLBACK`. The demo talks to the public `hapi.fhir.org` sandbox, which rejects writes and 404s on unknown demo patient IDs — the output reports this truthfully.
 
-### 4. Run Tests
+### 4. Run the API Server
+```bash
+npm run api
+```
+
+**Expected:** `🏥 ATLAS Verifiable Healthcare AI API running on port 3000`. Open [http://localhost:3000/](http://localhost:3000/) in a browser for the interactive dashboard (live health/audit status, triage form, hash-chain viewer). API clients hitting `GET /` with `Accept: application/json` receive the endpoint docs as JSON instead. Full endpoint list in the **API Reference** section below.
+
+### 5. Run Tests
 ```bash
 npm test
 ```
 
 **Expected:** All 39 tests pass (6 suites) covering audit hash-chain integrity and tamper detection, the consent lifecycle (grant, scope denial, revocation, expiration), rule-based triage classification, A2A message delivery and handoff lifecycle, SHARP propagation tokens, and the AI-core rule-based fallback.
+
+### All commands at a glance
+
+| Script | What it does |
+|---|---|
+| `npm run build` | Compile all 11 packages + root via the `tsc -b` project graph |
+| `npm run demo` | "Maria's Monday" end-to-end scenario (consent → triage → coordination → audit) |
+| `npm run api` | Start the REST API + interactive dashboard on `:3000` |
+| `npm run dev` | Build, then print the system status manifest |
+| `npm test` | Jest suites (39 tests) |
+| `npm run lint` | Typed ESLint over `src/` |
 
 ---
 
@@ -199,38 +219,92 @@ This is not a prototype of an idea. Every step above maps to real, working code.
 
 ---
 
-## 🚀 Quick Start
+## 🖥️ API Reference
 
-### 1. Install Dependencies
-```bash
-npm install
+Start the server with `npm run api` (default port 3000, configurable via `PORT`).
+Every response carries a correlation ID (`x-request-id`); errors return a structured
+envelope (`{ success: false, requestId, code, error }`). Rate limit: 20 req / 60 s per client.
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/` | GET | Interactive dashboard (browsers) / endpoint docs JSON (`Accept: application/json`) |
+| `/health` | GET | Liveness, uptime, memory, audit summary (event count, chain state, latest hash) |
+| `/ready` | GET | Readiness check with full audit-chain validation |
+| `/triage/preview` | POST | Side-effect-free triage — no audit events written |
+| `/triage` | POST | Triage + SHA-256-chained audit event |
+| `/audit?limit=20` | GET | Privacy-aware audit summary (max 100) |
+| `/audit/validate` | GET | Full hash-chain validation (`valid`, `totalEvents`) |
+
+Triage request body (all endpoints validate strictly and reject malformed input):
+
+```json
+{
+  "patientId": "maria-1",
+  "symptoms": ["crushing chest pain radiating to left arm", "sweating", "nausea"],
+  "patientContext": {
+    "age": 41,
+    "vitals": { "bp": "140/90", "hr": 110, "tempC": 37.2, "oxygenSaturation": 95 },
+    "pregnancy": false,
+    "immunocompromised": false,
+    "symptomDurationHours": 2
+  },
+  "consent": { "provided": true, "scope": "TRIAGE" }
+}
 ```
 
-### 2. Configure Environment
-```bash
-# Required: OpenAI API key for AI triage
-export OPENAI_API_KEY="sk-..."
+Example:
 
-# Optional: FHIR server (defaults to demo endpoint)
-export FHIR_BASE_URL="https://launch.smarthealthit.org/v/r4/fhir"
-export FHIR_TOKEN="your-smart-token"
+```bash
+curl -X POST http://localhost:3000/triage/preview \
+  -H 'Content-Type: application/json' \
+  -d '{"patientId":"maria-1","symptoms":["chest pain","sweating"],"patientContext":{"age":41}}'
+# → { "triage": { "urgency": "EMERGENT", "pathway": "ED", "confidence": 0.89, ... } }
 ```
 
-### 3. Run the System
+---
+
+## 🧩 MCP Servers
+
+The MCP servers expose audit and consent capabilities to any MCP-compatible agent
+platform (Claude Desktop, etc.) over stdio JSON-RPC:
+
 ```bash
-# Start the main API server
-node -r ts-node/register src/demo/api-demo.ts
+# Audit MCP server — tools: log_audit_event, query_audit_events,
+#                          verify_audit_trail, get_audit_statistics
+node packages/atlas-mcp-audit/dist/server.js
+
+# Consent MCP server — tools: request_consent, check_consent,
+#                              revoke_consent, get_consent_history
+node packages/atlas-mcp-consent/dist/server.js
 ```
 
-### 4. Run MCP Servers
-The MCP servers expose audit and consent capabilities to any MCP-compatible agent platform:
-```bash
-# Audit MCP server
-npx ts-node packages/atlas-mcp-audit/src/server.ts
+Client configuration example (after `npm run build`):
 
-# Consent MCP server
-npx ts-node packages/atlas-mcp-consent/src/server.ts
+```json
+{
+  "mcpServers": {
+    "atlas-audit":   { "command": "node", "args": ["<repo>/packages/atlas-mcp-audit/dist/server.js"] },
+    "atlas-consent": { "command": "node", "args": ["<repo>/packages/atlas-mcp-consent/dist/server.js"] }
+  }
+}
 ```
+
+---
+
+## ⚙️ Configuration
+
+All settings are optional — see [`.env.example`](.env.example) for the full annotated list
+(loaded via dotenv by `npm run api` / `npm run demo`). The essentials:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` | *(unset)* | Enables GPT-4 triage; unset → deterministic rule-based engine |
+| `FHIR_BASE_URL` | `https://hapi.fhir.org/baseR4` | FHIR R4 server endpoint |
+| `FHIR_TOKEN` | *(unset)* | Bearer token for authenticated FHIR servers |
+| `SHARP_SESSION_SECRET` | dev default | HMAC secret for SHARP propagation tokens — set in production |
+| `PORT` | `3000` | API server port |
+| `ATLAS_FRAME_OPTION` | *(unset)* | `DENY`/`SAMEORIGIN` to restrict iframe embedding of the dashboard |
+| `ATLAS_REQUIRE_EXPLICIT_CONSENT` | *(unset)* | `true` → `/triage` requires `consent.provided` |
 
 ---
 
@@ -240,7 +314,7 @@ ATLAS addresses the **"Healthcare AI Endgame"** head-on:
 
 | Requirement | Implementation |
 |---|---|
-| **Generative AI** | GPT-4 Turbo clinical reasoning via `atlas-ai-core` |
+| **Generative AI** | GPT-4 Turbo clinical reasoning via `atlas-ai-core`, with a deterministic rule-based fallback when no API key is configured |
 | **MCP Superpowers** | Two production-quality MCP servers (audit + consent) |
 | **A2A Standards** | Full A2A message bus with typed handoffs and SHARP context propagation |
 | **FHIR Integration** | FHIR R4 client + SMART on FHIR OAuth2 authentication |

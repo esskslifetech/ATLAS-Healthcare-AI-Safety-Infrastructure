@@ -1814,9 +1814,9 @@ export async function startServer(configOverrides: Partial<AtlasConfig> = {}): P
   };
 
   console.log(`🏥 ${APP_NAME} running on port ${config.port}`);
+  console.log(`🖥️  Dashboard + docs: http://localhost:${config.port}/ (HTML for browsers, JSON for API clients)`);
   console.log(`📊 Health: http://localhost:${config.port}/health`);
-  console.log(`🧪 Preview: http://localhost:${config.port}/triage/preview`);
-  console.log(`🔍 Docs: http://localhost:${config.port}/`);
+  console.log(`🧪 Triage: POST /triage/preview (side-effect-free) · POST /triage (writes audit)`);
   console.log(`🔒 Audit: SHA-256 chained events`);
   console.log(
     `⚡ Rate limit: ${config.rateLimit.maxRequests} req / ${Math.round(
