@@ -1,5 +1,5 @@
+import 'dotenv/config';
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 
 // Import real ATLAS modules
 import { createAtlasFhir } from '@atlas-std/fhir';
@@ -8,13 +8,8 @@ import { createAuditLogger } from '@atlas-tool/audit';
 import { createPatientProxyAgent } from '@atlas-agent/proxy';
 import { createTriageAgent } from '@atlas-agent/triage';
 
-// import { createIdentityBridge as createIdentityBridgeUntyped } from '@atlas-tool/identity';
-// Using local implementation instead due to build issues
-const createIdentityBridgeUntyped = () => ({
-  async acquireToken() {
-    return { token: 'test-token', expiresAt: new Date() };
-  }
-});
+import { createIdentityBridge } from '@atlas-tool/identity';
+import { createCareCoordinator } from '@atlas-agent/coordinator';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -91,7 +86,7 @@ interface AuditAccessEvent {
   readonly patient_id: string;
   readonly purpose: string;
   readonly consent_ref: string;
-  readonly result: 'SUCCESS' | 'FAILURE';
+  readonly result: 'success' | 'failure';
 }
 
 interface AuditEvent {
@@ -110,7 +105,7 @@ interface AuditEvent {
   readonly patient_id: string;
   readonly purpose: string;
   readonly consent_ref: string;
-  readonly result: 'SUCCESS' | 'FAILURE';
+  readonly result: 'success' | 'failure';
   readonly details: string;
 }
 
@@ -387,40 +382,13 @@ interface ResolvedMariaScenarioOptions {
   readonly dependencies: Partial<AtlasDependencies>;
 }
 
-type CreateAtlasFhirFactory = (config: FhirConfig) => AtlasFhirClient;
-type CreateConsentEngineFactory = () => ConsentEngine;
-type CreateAuditLoggerFactory = (config: {
-  systemId: string;
-  environment: string;
-}) => AuditLogger;
-type CreateIdentityBridgeFactory = () => IdentityBridge;
-type CreateTriageAgentFactory = () => TriageAgent;
-type CreatePatientProxyAgentFactory = () => PatientProxyAgent;
-type CreateCareCoordinatorFactory = () => CareCoordinator;
-
 const createAtlasFhirImpl = createAtlasFhir;
 const createConsentEngineImpl = createConsentEngine;
 const createAuditLoggerImpl = createAuditLogger;
-const createIdentityBridge =
-  createIdentityBridgeUntyped as unknown as CreateIdentityBridgeFactory;
+const createIdentityBridgeImpl = createIdentityBridge;
 const createTriageAgentImpl = createTriageAgent;
 const createPatientProxyAgentImpl = createPatientProxyAgent;
-const createCareCoordinator = (() => {
-  // Local implementation since @atlas-agent/coordinator has import issues
-  return () => ({
-    async coordinateCare(request: any) {
-      return {
-        pathway: 'TELEHEALTH',
-        actions: ['Schedule telehealth appointment'],
-        completed: true,
-        recommendations: ['Monitor symptoms', 'Seek emergency care if worsens']
-      };
-    },
-    async coordinate() {
-      return { pathway: 'TELEHEALTH', actions: [], completed: true };
-    }
-  });
-})() as unknown as CreateCareCoordinatorFactory;
+const createCareCoordinatorImpl = createCareCoordinator;
 
 const DEFAULT_FHIR_CONFIG = {
   baseUrl: 'https://hapi.fhir.org/baseR4',
@@ -451,7 +419,7 @@ const DEFAULT_AVAILABLE_RESOURCES = [
 class MariaScenarioError extends Error {
   readonly code: ScenarioFailureCode;
 
-  constructor(code: ScenarioFailureCode, message: string, options?: { cause?: Error }) {
+  constructor(code: ScenarioFailureCode, message: string, _options?: { cause?: Error }) {
     super(message);
     this.code = code;
   }
@@ -671,7 +639,10 @@ function normalizeCoordinationResult(value: unknown): NormalizedCoordinationResu
     fhirResourcesCreated: Array.isArray(record.fhir_resources_created)
       ? record.fhir_resources_created
       : [],
-    nextSteps: readStringArray(record, 'next_steps'),
+    nextSteps:
+      readStringArray(record, 'next_steps').length > 0
+        ? readStringArray(record, 'next_steps')
+        : readStringArray(record, 'follow_up_actions'),
   };
 }
 
@@ -1000,9 +971,19 @@ async function acquireIdentityToken(
   for (const attempt of attempts) {
     try {
       const raw = await tryInvoke<unknown>(identityBridge, attempt.methodName, attempt.args);
-      if (raw !== undefined) {
-        return normalizeIdentityToken(raw, 'LIVE', notes);
+      if (raw === undefined) {
+        continue;
       }
+      // Real ATLAS packages return Result envelopes; treat { ok: false } as a
+      // failed attempt instead of normalizing the error object as a token.
+      if (isRecord(raw) && typeof raw.ok === 'boolean') {
+        if (!raw.ok) {
+          notes.push(`${attempt.methodName} failed: ${summarizeError(raw.error)}`);
+          continue;
+        }
+        return normalizeIdentityToken(raw.value, 'LIVE', notes);
+      }
+      return normalizeIdentityToken(raw, 'LIVE', notes);
     } catch (error) {
       notes.push(`${attempt.methodName} failed: ${summarizeError(error)}`);
     }
@@ -1037,32 +1018,42 @@ async function verifyFhirConnectivity(
     argsSets: readonly (readonly unknown[])[],
     successLabel: string,
   ): Promise<void> => {
+    const methods = ['readResource', 'read', 'searchResources', 'search'] as const;
+    // Each (args, method) combination is attempted independently so that a
+    // failing direct read (e.g. 404 for a patient that only exists in the demo
+    // profile) still allows a search-based connectivity check to succeed.
     for (const args of argsSets) {
-      try {
-        const raw =
-          (await tryInvoke<unknown>(fhirClient, 'readResource', args)) ??
-          (await tryInvoke<unknown>(fhirClient, 'read', args)) ??
-          (await tryInvoke<unknown>(fhirClient, 'searchResources', args)) ??
-          (await tryInvoke<unknown>(fhirClient, 'search', args));
-
-        if (raw !== undefined) {
-          verifiedResources.push(successLabel);
-          return;
+      for (const methodName of methods) {
+        try {
+          const raw = await tryInvoke<unknown>(fhirClient, methodName, args);
+          if (raw !== undefined) {
+            if (isRecord(raw) && raw.ok === false) {
+              notes.push(
+                `${resourceType} ${methodName} failed: ${summarizeError(raw.error)}`,
+              );
+              continue;
+            }
+            verifiedResources.push(successLabel);
+            return;
+          }
+        } catch (error) {
+          notes.push(`${resourceType} ${methodName} failed: ${summarizeError(error)}`);
         }
-      } catch (error) {
-        notes.push(`${resourceType} verification failed: ${summarizeError(error)}`);
-        return;
       }
     }
 
-    notes.push(`${resourceType} verification skipped: no supported FHIR method found`);
+    notes.push(`${resourceType} verification skipped: no supported FHIR method succeeded`);
   };
 
-  await readAttempts('Patient', [[ 'Patient', patientId ]], 'Patient');
-  await readAttempts('Condition', [[ 'Condition', { patient: patientId } ], [ 'Condition', patientId ]], 'Condition');
+  await readAttempts(
+    'Patient',
+    [[ 'Patient', patientId ], [ 'Patient', { _id: patientId } ]],
+    'Patient',
+  );
+  await readAttempts('Condition', [[ 'Condition', { patient: patientId } ]], 'Condition');
   await readAttempts(
     'MedicationRequest',
-    [[ 'MedicationRequest', { patient: patientId } ], [ 'MedicationRequest', patientId ]],
+    [[ 'MedicationRequest', { patient: patientId } ]],
     'MedicationRequest',
   );
 
@@ -1118,18 +1109,104 @@ function resolveOptions(options: MariaScenarioOptions = {}): ResolvedMariaScenar
   };
 }
 
+/**
+ * Unwraps the `Result<T>` envelope ({ ok, value } / { ok, error }) used by the
+ * real ATLAS packages. Non-Result values pass through unchanged so injected
+ * demo dependencies keep working. Failures are surfaced as scenario errors
+ * instead of being silently dropped.
+ */
+function unwrapResult(value: unknown, context: string): unknown {
+  if (isRecord(value) && typeof value.ok === 'boolean') {
+    if (value.ok === true) {
+      return value.value;
+    }
+    throw new MariaScenarioError(
+      'INTEGRATION_ERROR',
+      `${context} failed: ${summarizeError(value.error)}`,
+    );
+  }
+  return value;
+}
+
 function createDefaultDependencies(fhirConfig: FhirConfig): AtlasDependencies {
+  const fhir = createAtlasFhirImpl({
+    baseUrl: fhirConfig.baseUrl,
+    auth: (fhirConfig.auth ?? {}) as { token?: string },
+    timeout: 15_000,
+  });
+  const consent = createConsentEngineImpl();
+  const audit = createAuditLoggerImpl({
+    systemId: 'atlas-demo',
+    environment: 'demo',
+  });
+  const identity = createIdentityBridgeImpl();
+  const triage = createTriageAgentImpl();
+  const proxy = createPatientProxyAgentImpl();
+  const coordinator = createCareCoordinatorImpl();
+
   return {
-    fhirClient: createAtlasFhirImpl(fhirConfig),
-    consentEngine: createConsentEngineImpl(),
-    auditLogger: createAuditLoggerImpl({
-      systemId: 'atlas-demo',
-      environment: 'demo',
-    }),
-    identityBridge: createIdentityBridge(),
-    triageAgent: createTriageAgentImpl(),
-    proxyAgent: createPatientProxyAgentImpl(),
-    coordinator: createCareCoordinator(),
+    // Expose the inner AtlasFhirClient so connectivity probes hit real
+    // read/search endpoints, with graceful demo fallback on failure.
+    fhirClient: fhir.fhirClient as unknown as AtlasFhirClient,
+    consentEngine: {
+      createDefaultConsentPolicy: (patientId, ownerType) =>
+        consent.createDefaultConsentPolicy(patientId, ownerType),
+      createConsentPolicy: async (policy) =>
+        unwrapResult(
+          await consent.createConsentPolicy(policy as never),
+          'consentEngine.createConsentPolicy',
+        ),
+      verifyConsent: async (request) =>
+        unwrapResult(
+          await consent.verifyConsent(request as never),
+          'consentEngine.verifyConsent',
+        ),
+    },
+    auditLogger: {
+      logAccess: async (entry) => {
+        unwrapResult(
+          await audit.logAccess(entry as never),
+          'auditLogger.logAccess',
+        );
+      },
+      logEvent: async (event) => {
+        unwrapResult(await audit.logEvent(event as never), 'auditLogger.logEvent');
+      },
+      queryEvents: async (query) =>
+        unwrapResult(
+          await audit.queryEvents(query as never),
+          'auditLogger.queryEvents',
+        ) as readonly unknown[],
+      validateChain: async () =>
+        unwrapResult(await audit.validateChain(), 'auditLogger.validateChain'),
+      createHipaaComplianceReport: async () =>
+        unwrapResult(
+          await audit.createHipaaComplianceReport(),
+          'auditLogger.createHipaaComplianceReport',
+        ),
+    },
+    identityBridge: identity as unknown as IdentityBridge,
+    triageAgent: {
+      assessTriage: async (request) =>
+        unwrapResult(
+          await triage.assessTriage(request as never),
+          'triageAgent.assessTriage',
+        ),
+    },
+    proxyAgent: {
+      processMessage: async (message) =>
+        unwrapResult(
+          await proxy.processMessage(message as never),
+          'proxyAgent.processMessage',
+        ),
+    },
+    coordinator: {
+      coordinateCare: async (request) =>
+        unwrapResult(
+          await coordinator.coordinateCare(request as never),
+          'coordinator.coordinateCare',
+        ),
+    },
   };
 }
 
@@ -1226,7 +1303,7 @@ export class MariaMondayScenarioRunner {
             this.dependencies.consentEngine.verifyConsent({
               patient_id: this.options.patient.id,
               requested_scope: this.options.requestedScope,
-              purpose: 'care_coordination',
+              purpose: 'treatment',
               requester_id: 'atlas-agent-triage',
               requester_type: 'agent',
             }),
@@ -1241,7 +1318,7 @@ export class MariaMondayScenarioRunner {
           patient_id: this.options.patient.id,
           purpose: 'symptom_assessment',
           consent_ref: consentId,
-          result: consentVerification.allowed ? 'SUCCESS' : 'FAILURE',
+          result: consentVerification.allowed ? 'success' : 'failure',
         });
 
         this.reporter.success(`Consent policy created: ${consentId}`);
@@ -1331,7 +1408,7 @@ export class MariaMondayScenarioRunner {
           patient_id: this.options.patient.id,
           purpose: 'symptom_assessment',
           consent_ref: accessContext.consentId,
-          result: 'SUCCESS',
+          result: 'success',
           details: `Triage completed: ${result.urgency} urgency, ${result.suggestedPathway} pathway`,
         });
 
@@ -1526,7 +1603,7 @@ export class MariaMondayScenarioRunner {
     this.reporter.success('Multi-agent coordination successful');
     this.reporter.line('  • Agent Routing: Referral & Proxy agents use deterministic routing for predictable outcomes');
     this.reporter.line('  • Data Storage: In-memory session storage (no persistent DB - suitable for hackathon demo)');
-    this.reporter.line('  • FHIR Access: Configured for demo.fhir.org - set FHIR_BASE_URL for live FHIR servers');
+    this.reporter.line('  • FHIR Access: Configured for hapi.fhir.org (public test server) - set FHIR_BASE_URL for live FHIR servers');
 
     this.reporter.line('\n🏆 ATLAS Framework Validation:');
     this.reporter.line('  📋 Core Infrastructure: ✅ OPERATIONAL');
@@ -1692,8 +1769,10 @@ const isDirectRun = require.main === module;
 
 if (isDirectRun) {
   void runDemoWithErrorHandling().then((result) => {
-    if (!result.success) {
-      process.exitCode = 1;
-    }
+    // Real packages keep background timers/intervals alive (metrics, health
+    // checkers); exit explicitly once reporting is complete so the demo does
+    // not hang after finishing.
+    setTimeout(() => process.exit(result.success ? 0 : 1), 100).unref?.();
+    process.exitCode = result.success ? 0 : 1;
   });
 }

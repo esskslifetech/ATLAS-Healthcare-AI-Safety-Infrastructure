@@ -3,7 +3,6 @@
 // and deterministic demo patient profiles for stable outputs.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 
 import {
   AtlasLogger,
@@ -254,7 +253,7 @@ const CONSOLE_SINK: LoggerSink = {
 class AtlasWorkingError extends Error {
   readonly code: FailureCode;
 
-  constructor(code: FailureCode, message: string, options?: { cause?: Error }) {
+  constructor(code: FailureCode, message: string, _options?: { cause?: Error }) {
     super(message);
     this.code = code;
   }

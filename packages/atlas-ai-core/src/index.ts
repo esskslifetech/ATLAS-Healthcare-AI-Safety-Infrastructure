@@ -60,19 +60,29 @@ export type TriageOutput = z.infer<typeof TriageOutputSchema>;
 
 // ==================== AI Agents ====================
 export class AITriageAgent {
-  private client: OpenAI;
+  private client: OpenAI | null;
 
   constructor(private config: AIConfig = defaultAIConfig) {
-    if (!config.openaiApiKey) {
-      throw new Error('OpenAI API key is required');
+    // The OpenAI client is optional: when no API key is configured we operate
+    // entirely on the deterministic rule-based fallback engine. This keeps the
+    // "safety even when the LLM is unavailable" guarantee reachable instead of
+    // throwing at construction time.
+    if (config.openaiApiKey) {
+      this.client = new OpenAI({
+        apiKey: config.openaiApiKey,
+        timeout: config.timeoutMs,
+      });
+    } else {
+      this.client = null;
     }
-    this.client = new OpenAI({
-      apiKey: config.openaiApiKey,
-      timeout: config.timeoutMs,
-    });
   }
 
   async analyzeSymptoms(input: TriageInput): Promise<TriageOutput> {
+    // No LLM configured -> deterministic rule-based triage.
+    if (!this.client) {
+      return this.fallbackTriage(input);
+    }
+
     const prompt = this.buildTriagePrompt(input);
     
     try {
@@ -101,7 +111,10 @@ export class AITriageAgent {
       const parsed = JSON.parse(content);
       return TriageOutputSchema.parse(parsed);
     } catch (error) {
-      console.error('AI Triage Error:', error);
+      console.error(
+        'AI Triage Error (falling back to rule-based triage):',
+        error instanceof Error ? error.message : String(error),
+      );
       // Fallback to rule-based logic if AI fails
       return this.fallbackTriage(input);
     }

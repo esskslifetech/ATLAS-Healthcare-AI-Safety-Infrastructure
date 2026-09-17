@@ -786,7 +786,10 @@ class WorkflowOrchestrator {
             clinicalContext = await this.sharpFhirIntegration.getClinicalContext(session.patient_id);
           }
         } catch (fhirError) {
-          console.warn('SHARP-FHIR data fetch failed, using session context:', fhirError);
+          console.warn(
+            'SHARP-FHIR data fetch failed, using session context:',
+            fhirError instanceof Error ? fhirError.message : String(fhirError),
+          );
         }
 
         const triageInput = {
@@ -835,7 +838,7 @@ class WorkflowOrchestrator {
       case 'atlas-agent-meds': {
         try {
           const fhir = createAtlasFhir({
-            baseUrl: process.env.FHIR_BASE_URL || 'https://demo.fhir.org/r4',
+            baseUrl: process.env.FHIR_BASE_URL || 'https://hapi.fhir.org/baseR4',
             timeout: 30000,
             auth: {
               type: 'bearer' as const,

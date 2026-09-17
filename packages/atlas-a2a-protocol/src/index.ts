@@ -16,6 +16,7 @@ export interface A2AConfig {
   enableEventLogging: boolean;
   enableTracing: boolean;
   enableCache: boolean;
+  enableHooks: boolean;
   cacheTTLMs: number;
   handoffTimeoutMs: number;
   heartbeatTimeoutMinutes: number;
@@ -26,6 +27,7 @@ const defaultConfig: A2AConfig = {
   enableEventLogging: true,
   enableTracing: true,
   enableCache: true,
+  enableHooks: true,
   cacheTTLMs: 300_000, // 5 minutes
   handoffTimeoutMs: 30_000, // 30 seconds
   heartbeatTimeoutMinutes: 5,

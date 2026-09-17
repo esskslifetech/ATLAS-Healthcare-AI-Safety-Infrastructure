@@ -265,3 +265,14 @@ export function createAtlas(config: AtlasConfig = {}): Atlas {
 }
 
 export default Atlas;
+
+// ==================== CLI entry point ====================
+// Running the compiled bundle directly (npm run dev) prints the system status
+// manifest instead of silently exiting.
+if (require.main === module) {
+  const atlas = createAtlas();
+  console.log(`🏥 ${ATLAS_NAME} v${ATLAS_VERSION}`);
+  console.log(JSON.stringify(atlas.getSystemStatus(), null, 2));
+  console.log('\nRun the end-to-end scenario with: npm run demo');
+  console.log('Start the API server with:       node -r ts-node/register src/demo/api-demo.ts');
+}

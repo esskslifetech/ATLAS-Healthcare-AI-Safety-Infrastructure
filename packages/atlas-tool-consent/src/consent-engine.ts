@@ -160,13 +160,12 @@ export class InMemoryConsentStorage implements ConsentStorage {
   }
 
   async getPolicy(patientId: string, purpose: string): Promise<ConsentPolicy | null> {
-    return this.mutex.runExclusive(async () => {
+    return this.mutex.runExclusive(() => {
       for (const policy of this.policies.values()) {
         if (policy.patient_id === patientId && policy.purpose === purpose && policy.status === CONSENT_STATUS.ACTIVE) {
           // Check expiry
           if (policy.expires && new Date(policy.expires) < new Date()) {
-            policy.status = CONSENT_STATUS.EXPIRED;
-            await this.updatePolicy(policy.id!, policy);
+            this.updatePolicyLocked(policy.id!, { ...policy, status: CONSENT_STATUS.EXPIRED });
             continue;
           }
           return policy;
@@ -180,26 +179,31 @@ export class InMemoryConsentStorage implements ConsentStorage {
     return this.mutex.runExclusive(() => this.policies.get(id) ?? null);
   }
 
+  /**
+   * Core update logic. MUST be called while holding the mutex (or from a
+   * context that already holds it) — it does not acquire the lock itself.
+   */
+  private updatePolicyLocked(id: string, policy: ConsentPolicy): ConsentPolicy {
+    const existing = this.policies.get(id);
+    if (!existing) throw new PolicyNotFoundError(id);
+    const validated = ConsentPolicySchema.parse(policy);
+    const newVersion = { ...validated, id, version: (existing.version || 0) + 1 };
+    this.policies.set(id, newVersion);
+    const history = this.policyHistory.get(id) || [];
+    history.push(newVersion);
+    this.policyHistory.set(id, history);
+    return newVersion;
+  }
+
   async updatePolicy(id: string, policy: ConsentPolicy): Promise<ConsentPolicy> {
-    return this.mutex.runExclusive(async () => {
-      const existing = this.policies.get(id);
-      if (!existing) throw new PolicyNotFoundError(id);
-      const validated = ConsentPolicySchema.parse(policy);
-      const newVersion = { ...validated, id, version: (existing.version || 0) + 1 };
-      this.policies.set(id, newVersion);
-      const history = this.policyHistory.get(id) || [];
-      history.push(newVersion);
-      this.policyHistory.set(id, history);
-      return newVersion;
-    });
+    return this.mutex.runExclusive(() => this.updatePolicyLocked(id, policy));
   }
 
   async revokePolicy(id: string, reason?: string): Promise<ConsentPolicy> {
-    return this.mutex.runExclusive(async () => {
+    return this.mutex.runExclusive(() => {
       const policy = this.policies.get(id);
       if (!policy) throw new PolicyNotFoundError(id);
-      policy.status = CONSENT_STATUS.REVOKED;
-      return this.updatePolicy(id, policy);
+      return this.updatePolicyLocked(id, { ...policy, status: CONSENT_STATUS.REVOKED });
     });
   }
 
@@ -705,6 +709,38 @@ export class ConsentEngine {
         if (this.config.enableHooks && result.reason) {
         this.hooks.onConsentDenied?.(validatedRequest, result.reason);
       }
+        const duration = Date.now() - startTime;
+        this.recordMetrics('verifyConsent', duration, true);
+        span.end();
+        return { ok: true, value: result };
+      }
+
+      // Enforce status/expiration on the resolved policy. Cached policies can
+      // go stale: expiration is time-based and may pass while the entry is
+      // still cached. Emergency override is handled above (break-the-glass).
+      const policyInactive =
+        policy.status !== 'active' ||
+        (policy.expires != null && new Date(policy.expires) < new Date());
+      if (policyInactive) {
+        if (this.policyCache) {
+          await this.policyCache.invalidate(`${request.patient_id}:${request.purpose}`);
+        }
+        const result: ConsentVerificationResult = {
+          allowed: false,
+          patient_id: request.patient_id,
+          requested_scope: request.requested_scope,
+          granted_scope: [],
+          denied_scope: request.requested_scope,
+          purpose: request.purpose,
+          consent_policy_id: policy.id!,
+          verification_timestamp: new Date().toISOString(),
+          expires: policy.expires,
+          reason: `Consent policy inactive (status: ${policy.status}${policy.expires ? `, expires: ${policy.expires}` : ''})`,
+        };
+        await this.logConsentVerification(validatedRequest, result);
+        if (this.config.enableHooks && result.reason) {
+          this.hooks.onConsentDenied?.(validatedRequest, result.reason);
+        }
         const duration = Date.now() - startTime;
         this.recordMetrics('verifyConsent', duration, true);
         span.end();

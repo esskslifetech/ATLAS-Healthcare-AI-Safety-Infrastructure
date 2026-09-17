@@ -19,7 +19,7 @@
     "experimentalDecorators": true,
     "emitDecoratorMetadata": true
   },
-  "include": [],
+  "include": ["src/**/*"],
   "exclude": [
     "node_modules",
     "dist",
@@ -30,8 +30,12 @@
     { "path": "./packages/atlas-tool-consent" },
     { "path": "./packages/atlas-tool-identity" },
     { "path": "./packages/atlas-tool-audit" },
-    { "path": "./packages/atlas-agent-coordinator" },
+    { "path": "./packages/atlas-ai-core" },
+    { "path": "./packages/atlas-a2a-protocol" },
+    { "path": "./packages/atlas-mcp-audit" },
+    { "path": "./packages/atlas-mcp-consent" },
     { "path": "./packages/atlas-agent-triage" },
-    { "path": "./packages/atlas-agent-proxy" }
+    { "path": "./packages/atlas-agent-proxy" },
+    { "path": "./packages/atlas-agent-coordinator" }
   ]
 }

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -209,10 +208,6 @@ function normalizeText(value: string): string {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function uniqueStrings(values: readonly string[]): string[] {
-  return [...new Set(values.filter(Boolean))];
 }
 
 function deepCopy<T>(value: T): T {

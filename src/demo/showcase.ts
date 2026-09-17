@@ -1,7 +1,6 @@
 // ATLAS Project Showcase
 // Typed, validated, side-effect-isolated showcase generator for the ATLAS platform.
 
-import { fileURLToPath } from 'node:url';
 
 export type OutputFormat = 'text' | 'json' | 'markdown';
 export type CompletionStatus = 'COMPLETE' | 'IN_PROGRESS' | 'PLANNED';
@@ -118,7 +117,7 @@ const APP_VERSION = '2.0.0';
 class ShowcaseValidationError extends Error {
   readonly code: string;
   
-  constructor(message: string, options?: { cause?: Error }) {
+  constructor(message: string, _options?: { cause?: Error }) {
     super(message);
     this.code = 'SHOWCASE_ERROR';
   }
@@ -382,25 +381,6 @@ function clamp(value: number, min: number, max: number): number {
 
 function sum(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0);
-}
-
-function countTreeNodes(
-  nodes: readonly TreeNode[],
-  predicate: (node: TreeNode) => boolean,
-): number {
-  let count = 0;
-
-  for (const node of nodes) {
-    if (predicate(node)) {
-      count += 1;
-    }
-
-    if (node.children != null && node.children.length > 0) {
-      count += countTreeNodes(node.children, predicate);
-    }
-  }
-
-  return count;
 }
 
 function collectTreeNodes(nodes: readonly TreeNode[]): readonly TreeNode[] {

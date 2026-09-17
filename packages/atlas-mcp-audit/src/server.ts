@@ -183,6 +183,11 @@ const server = new Server(
     name: 'atlas-mcp-audit',
     version: '1.0.0',
   },
+  {
+    capabilities: {
+      tools: {},
+    },
+  },
 );
 
 // List available tools

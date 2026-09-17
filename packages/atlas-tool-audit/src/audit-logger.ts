@@ -377,8 +377,12 @@ export class AuditLogger {
         previous_hash: previousHash || undefined,
       };
 
-      auditEvent.hash = this.calculateHash(auditEvent);
       const validated = AuditEventSchema.parse(auditEvent);
+      // Hash over the canonical stored shape EXCLUDING the hash field itself,
+      // so that validateChain() (which recomputes from the stored event minus
+      // its hash) always derives the identical digest.
+      const { hash: _hashPlaceholder, ...hashInput } = validated;
+      validated.hash = this.calculateHash(hashInput);
       await this.store.appendEvent(validated);
 
       const duration = Date.now() - startTime;

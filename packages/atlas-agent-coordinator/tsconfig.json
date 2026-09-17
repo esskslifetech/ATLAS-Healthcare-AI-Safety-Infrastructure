@@ -6,5 +6,9 @@
     "composite": true
   },
   "include": ["src/**/*"],
-  "exclude": ["dist", "**/*.test.ts"]
+  "exclude": ["dist", "**/*.test.ts"],
+  "references": [
+    { "path": "../atlas-ai-core" },
+    { "path": "../atlas-std-fhir" }
+  ]
 }

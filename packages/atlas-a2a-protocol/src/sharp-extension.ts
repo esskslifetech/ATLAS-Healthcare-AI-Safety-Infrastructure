@@ -16,6 +16,7 @@ export interface SHARPConfig {
   enableEventLogging: boolean;
   enableTracing: boolean;
   enableCache: boolean;
+  enableHooks: boolean;
   cacheTTLMs: number;
 }
 
@@ -27,6 +28,7 @@ const defaultConfig: SHARPConfig = {
   enableEventLogging: true,
   enableTracing: true,
   enableCache: true,
+  enableHooks: true,
   cacheTTLMs: 300_000, // 5 minutes
 };
 
@@ -947,7 +949,7 @@ export class SHARPExtensionAdapter {
       const validation = this.sharpManager.validateFHIRToken(context.fhirToken);
       if (!validation.ok) throw validation.error;
       const { valid, patientId, scopes } = validation.value;
-      const authorized = valid && patientId === context.patientId && scopes?.includes(requiredScope);
+      const authorized = valid && patientId === context.patientId && Boolean(scopes?.includes(requiredScope));
       span.end();
       return { ok: true, value: { authorized, token: context.fhirToken } };
     } catch (err) {
@@ -968,7 +970,10 @@ export class SHARPExtensionAdapter {
       const validation = this.sharpManager.validateConsentToken(context.consentToken, requiredScope);
       if (!validation.ok) throw validation.error;
       span.end();
-      return { ok: true, value: validation.value };
+      return {
+        ok: true,
+        value: { authorized: validation.value.valid, patientId: validation.value.patientId },
+      };
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
       span.recordException(error);

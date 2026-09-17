@@ -31,7 +31,7 @@
 - [x] **Tamper-evident logging** with hash chain verification
 - [x] **Consent-first design** with scope enforcement
 - [x] **Type safety** across all components
-- [x] **Comprehensive testing** (12 test suites)
+- [x] **Comprehensive testing** (6 suites · 39 tests: audit hash-chain, consent lifecycle, triage rules, A2A handoffs, SHARP tokens)
 - [x] **Error handling** and circuit breakers
 
 ---
@@ -48,7 +48,8 @@ npm install
 ### 2. Configure Environment
 ```bash
 cp .env.example .env
-# Edit .env with your OpenAI API key
+# Optional: add an OpenAI API key to enable GPT-4 triage.
+# Without one, ATLAS automatically uses its rule-based fallback engine.
 export OPENAI_API_KEY="sk-your-key-here"
 ```
 
@@ -57,14 +58,16 @@ export OPENAI_API_KEY="sk-your-key-here"
 npm run demo
 ```
 
-**Expected Output:** Complete "Maria's Monday" chest pain scenario with consent verification, AI triage, care coordination, and audit trail verification.
+**Expected Output:** Complete "Maria's Monday" chest pain scenario with consent verification, triage, care coordination, and audit trail verification — triage EMERGENT/ED, audit chain VALID, HIPAA COMPLIANT, exit code 0.
+
+> **Note:** Without an `OPENAI_API_KEY`, triage uses the built-in rule-based engine (still EMERGENT/ED for this scenario). Without SMART credentials, the identity step honestly reports `DEMO_FALLBACK`. The demo talks to the public `hapi.fhir.org` sandbox, which rejects writes and 404s on unknown demo patient IDs — the output reports this truthfully.
 
 ### 4. Run Tests
 ```bash
 npm test
 ```
 
-**Expected:** All 12 tests pass covering audit trails, consent, FHIR integration, and agent coordination.
+**Expected:** All 39 tests pass (6 suites) covering audit hash-chain integrity and tamper detection, the consent lifecycle (grant, scope denial, revocation, expiration), rule-based triage classification, A2A message delivery and handoff lifecycle, SHARP propagation tokens, and the AI-core rule-based fallback.
 
 ---
 
@@ -86,14 +89,15 @@ A patient types: *"I have chest pain and my left arm is numb."*
 ATLAS handles the entire clinical decision workflow:
 
 ```
-1. 🤖  AI identifies EMERGENT urgency via GPT-4 clinical reasoning
+1. 🤖  Triage classifies EMERGENT urgency (GPT-4 when an API key is configured,
+       otherwise the built-in rule-based clinical engine)
 2. 🛡️  Verifies patient consent before accessing any medical history
-3. 📋  Fetches active medications from the live FHIR record
+3. 📋  Queries the live FHIR server for the patient record
 4. 🏥  Routes to the nearest ED with specialist recommendations
 5. 🔐  Every step is logged in a cryptographically-signed, tamper-proof audit trail
 ```
 
-**All in under 3 seconds. All via standard open protocols anyone can plug into.**
+**Triage decisions complete in under 3 seconds; the full end-to-end demo (including live FHIR network calls) finishes in about 30 seconds. All via standard open protocols anyone can plug into.**
 
 This is not a prototype of an idea. Every step above maps to real, working code.
 
@@ -177,7 +181,7 @@ This is not a prototype of an idea. Every step above maps to real, working code.
 
 ## 📦 Package Overview
 
-> Each package below is fully implemented. Click the proof link to see the core logic.
+> Each package below is fully implemented and exercised by the demo and test suites. Click the proof link to see the core logic. Features that depend on external services (SMART token issuance, FHIR writes) require real credentials/endpoints — otherwise they fail closed and report their fallback state honestly.
 
 | Package | Role | Proof |
 |---|---|---|

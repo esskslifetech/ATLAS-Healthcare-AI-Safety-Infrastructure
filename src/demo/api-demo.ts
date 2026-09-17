@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import cors, { type CorsOptions } from 'cors';
 import express, {
   type ErrorRequestHandler,
@@ -8,7 +9,6 @@ import express, {
   type Response,
 } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { type Server } from 'node:http';
 
 const APP_NAME = 'ATLAS Verifiable Healthcare AI API';

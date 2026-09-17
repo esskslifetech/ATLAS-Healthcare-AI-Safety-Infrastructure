@@ -591,7 +591,7 @@ export const consoleAuditLogger: AuditLogger = (entry) => {
 // MAIN SERVICE
 // ============================================================================
 
-const DEFAULT_FHIR_BASE_URL = 'https://demo.fhir.org/r4';
+const DEFAULT_FHIR_BASE_URL = 'https://hapi.fhir.org/baseR4';
 const DEFAULT_CONSENT_SCOPES = Object.freeze([
   'treatment',
   'data_processing',

@@ -1,7 +1,7 @@
 {
   "name": "atlas-health-agents",
   "version": "1.0.0",
-  "description": "🏥 ATLAS — Verifiable Healthcare AI Infrastructure: Clinical AI Safety Infrastructure with Cryptographic Audit Trails and Patient Consent Enforcement",
+  "description": "\ud83c\udfe5 ATLAS \u2014 Verifiable Healthcare AI Infrastructure: Clinical AI Safety Infrastructure with Cryptographic Audit Trails and Patient Consent Enforcement",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -b",
@@ -35,18 +35,19 @@
     "axios": "^1.6.2",
     "cors": "^2.8.6",
     "crypto": "^1.0.1",
+    "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "fhirclient": "^2.5.2",
     "openai": "^4.20.1",
-    "uuid": "^9.0.1",
+    "uuid": "^11.1.1",
     "zod": "^3.22.4"
   },
   "devDependencies": {
     "@types/jest": "^29.5.8",
     "@types/node": "^20.10.0",
     "@types/uuid": "^9.0.7",
-    "@typescript-eslint/eslint-plugin": "^6.13.1",
-    "@typescript-eslint/parser": "^6.13.1",
+    "@typescript-eslint/eslint-plugin": "^8.46.0",
+    "@typescript-eslint/parser": "^8.46.0",
     "eslint": "^8.54.0",
     "jest": "^29.7.0",
     "ts-jest": "^29.1.1",
@@ -65,5 +66,8 @@
     "packages/atlas-agent-coordinator",
     "packages/atlas-agent-triage",
     "packages/atlas-agent-proxy"
-  ]
+  ],
+  "overrides": {
+    "expo-random": "npm:empty-npm-package@^1.0.0"
+  }
 }

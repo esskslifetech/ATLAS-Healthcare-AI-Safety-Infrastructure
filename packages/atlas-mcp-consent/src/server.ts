@@ -148,6 +148,11 @@ const server = new Server(
     name: 'atlas-mcp-consent',
     version: '1.0.0',
   },
+  {
+    capabilities: {
+      tools: {},
+    },
+  },
 );
 
 // List available tools

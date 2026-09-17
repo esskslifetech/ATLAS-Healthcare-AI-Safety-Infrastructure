@@ -2,7 +2,6 @@
 // Structured verification logging with cryptographic audit integration.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 
 export type VerificationLogLevel = 'INFO' | 'ERROR';
 

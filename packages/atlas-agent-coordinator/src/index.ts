@@ -717,7 +717,7 @@ class WorkflowOrchestrator {
         try {
           // Initialize FHIR client (demo configuration)
           const fhir = createAtlasFhir({
-            baseUrl: process.env.FHIR_BASE_URL || 'https://demo.fhir.org/r4',
+            baseUrl: process.env.FHIR_BASE_URL || 'https://hapi.fhir.org/baseR4',
             timeout: 30000,
             auth: {
               type: 'bearer' as const,
@@ -758,7 +758,10 @@ class WorkflowOrchestrator {
                 vitals: Object.keys(vitals).length > 0 ? vitals : undefined,
               };
             } catch (fhirError) {
-              console.warn('FHIR data fetch failed, using session context:', fhirError);
+              console.warn(
+                'FHIR data fetch failed, using session context:',
+                fhirError instanceof Error ? fhirError.message : String(fhirError),
+              );
             }
           }
         } catch (fhirInitError) {
@@ -824,7 +827,7 @@ class WorkflowOrchestrator {
         // Use FHIR to get medication data
         try {
           const fhir = createAtlasFhir({
-            baseUrl: process.env.FHIR_BASE_URL || 'https://demo.fhir.org/r4',
+            baseUrl: process.env.FHIR_BASE_URL || 'https://hapi.fhir.org/baseR4',
             timeout: 30000,
             auth: {
               type: 'bearer' as const,

@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import {
   AtlasLogger as ImportedAtlasLogger,
   MockAuditLogger as ImportedMockAuditLogger,
@@ -350,7 +349,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
 class AtlasError extends Error {
   readonly code: FailureCode;
 
-  constructor(code: FailureCode, message: string, options?: { cause?: Error }) {
+  constructor(code: FailureCode, message: string, _options?: { cause?: Error }) {
     super(message);
     this.code = code;
   }
