@@ -1169,6 +1169,228 @@ class SlidingWindowRateLimiter {
   }
 }
 
+function renderDashboardHtml(docs: unknown): string {
+  const docsJson = JSON.stringify(docs);
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ATLAS API</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(1200px 600px at 20% -10%, #14243f 0%, #0b1220 55%) fixed;
+    color: #e6edf7; min-height: 100vh; padding: 24px 16px 40px;
+  }
+  main { max-width: 1060px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  header { max-width: 1060px; margin: 0 auto 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { font-size: 34px; }
+  h1 { font-size: 22px; letter-spacing: 3px; }
+  .brand p { color: #8ea3c2; font-size: 12.5px; margin-top: 2px; }
+  .card { background: #111a2ecc; border: 1px solid #1f2b47; border-radius: 14px; padding: 18px; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: #7dd3fc; margin-bottom: 14px; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  button {
+    background: #1c2b4a; color: #dbe7f8; border: 1px solid #2c4066; border-radius: 9px;
+    padding: 9px 13px; font-size: 13px; cursor: pointer; transition: background .15s, transform .05s;
+  }
+  button:hover { background: #26395f; }
+  button:active { transform: scale(.97); }
+  button.primary { background: #0e7490; border-color: #155e75; }
+  button.primary:hover { background: #155e75; }
+  button.danger { background: #9f1239; border-color: #881337; }
+  button.danger:hover { background: #be123c; }
+  label { display: block; font-size: 12px; color: #9fb2cd; margin-bottom: 10px; }
+  input {
+    width: 100%; margin-top: 5px; background: #0d1526; color: #e6edf7;
+    border: 1px solid #2c4066; border-radius: 8px; padding: 9px 10px; font-size: 13.5px;
+  }
+  input:focus { outline: 1px solid #38bdf8; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+  .pill { padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; border: 1px solid transparent; }
+  .pill.green { background: #052e16; color: #4ade80; border-color: #14532d; }
+  .pill.red { background: #450a0a; color: #f87171; border-color: #7f1d1d; }
+  .pill.orange { background: #431407; color: #fb923c; border-color: #7c2d12; }
+  .pill.yellow { background: #422006; color: #facc15; border-color: #713f12; }
+  .pill.gray, .pill.unknown { background: #1f2937; color: #9ca3af; border-color: #374151; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stat { background: #0d1526; border: 1px solid #1f2b47; border-radius: 10px; padding: 10px 12px; font-size: 12px; color: #8ea3c2; }
+  .stat b { display: block; color: #e6edf7; font-size: 15px; margin-top: 3px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  pre {
+    background: #0a0f1c; border: 1px solid #1f2b47; border-radius: 10px; padding: 14px;
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55;
+    overflow: auto; max-height: 360px; white-space: pre-wrap; word-break: break-word; color: #c9d8ef;
+  }
+  #urgencyBadge { min-height: 20px; }
+  footer { max-width: 1060px; margin: 22px auto 0; color: #5c7192; font-size: 11.5px; text-align: center; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">🏥</span>
+    <div>
+      <h1>ATLAS</h1>
+      <p>Verifiable Healthcare AI API · v${APP_VERSION} · SHA-256 chained audit</p>
+    </div>
+  </div>
+  <div id="statusPill" class="pill unknown">● checking…</div>
+</header>
+<main>
+  <section class="card">
+    <h2>System</h2>
+    <div class="btnrow">
+      <button type="button" data-get="/health">GET /health</button>
+      <button type="button" data-get="/ready">GET /ready</button>
+      <button type="button" data-get="/audit?limit=20">GET /audit</button>
+      <button type="button" data-get="/audit/validate">GET /audit/validate</button>
+    </div>
+    <div class="stats" id="stats"><div class="stat">loading system stats…</div></div>
+  </section>
+  <section class="card">
+    <h2>Triage request</h2>
+    <label>Patient ID<input id="patientId" value="maria-1" maxlength="128" /></label>
+    <label>Symptoms (comma-separated)<input id="symptoms" value="crushing chest pain radiating to left arm, sweating, nausea" /></label>
+    <div class="grid3">
+      <label>Age<input id="age" type="number" value="41" min="0" max="130" /></label>
+      <label>Heart rate<input id="hr" type="number" value="110" min="20" max="250" /></label>
+      <label>SpO₂ %<input id="spo2" type="number" value="95" min="50" max="100" /></label>
+    </div>
+    <div class="btnrow">
+      <button type="button" id="previewBtn" class="primary">Preview (no audit)</button>
+      <button type="button" id="runBtn" class="danger">Run + write audit</button>
+    </div>
+    <div id="urgencyBadge"></div>
+  </section>
+  <section class="card wide">
+    <h2>Response</h2>
+    <pre id="output">Pick an action above — try "Run + write audit", then "GET /audit/validate" to watch the hash chain grow.</pre>
+  </section>
+</main>
+<footer>Rate limit: 20 req / 60s · every request gets a correlation ID (x-request-id) · API clients hitting GET / with Accept: application/json receive the endpoint docs as JSON</footer>
+<script>
+(function () {
+  var DOCS = ${docsJson};
+  var out = document.getElementById('output');
+  var pill = document.getElementById('statusPill');
+  var stats = document.getElementById('stats');
+  var badge = document.getElementById('urgencyBadge');
+
+  function setOut(v) { out.textContent = typeof v === 'string' ? v : JSON.stringify(v, null, 2); }
+  function num(id) { var el = document.getElementById(id); return el.value === '' ? undefined : Number(el.value); }
+
+  function urgencyClass(u) {
+    if (u === 'EMERGENT') return 'red';
+    if (u === 'URGENT') return 'orange';
+    if (u === 'SEMI_URGENT') return 'yellow';
+    if (u === 'ROUTINE') return 'green';
+    return 'gray';
+  }
+
+  function request(url, options) {
+    return fetch(url, options).then(function (r) {
+      return r.json().catch(function () { return { error: 'HTTP ' + r.status }; }).then(function (body) {
+        if (!r.ok) { var e = new Error(body.error || ('HTTP ' + r.status)); e.body = body; throw e; }
+        return body;
+      });
+    });
+  }
+
+  function renderStats(h) {
+    if (!h || typeof h !== 'object') return;
+    pill.className = 'pill ' + (h.status === 'ACTIVE' ? 'green' : 'red');
+    pill.textContent = '● ' + (h.status || 'UNKNOWN');
+    var a = h.audit || {};
+    var items = [
+      ['uptime', Math.round(h.uptimeSeconds || 0) + 's'],
+      ['audit events', a.totalEvents != null ? a.totalEvents : '—'],
+      ['chain', a.chainValid ? 'VALID ✓' : 'INVALID ✗'],
+      ['latest hash', a.latestHash ? String(a.latestHash).slice(0, 12) + '…' : '—']
+    ];
+    stats.textContent = '';
+    items.forEach(function (it) {
+      var d = document.createElement('div');
+      d.className = 'stat';
+      d.appendChild(document.createTextNode(it[0]));
+      var b = document.createElement('b');
+      b.textContent = it[1];
+      d.appendChild(b);
+      stats.appendChild(d);
+    });
+  }
+
+  function refreshHealth() {
+    request('/health', { headers: { Accept: 'application/json' } })
+      .then(renderStats)
+      .catch(function (e) { pill.className = 'pill red'; pill.textContent = '● UNREACHABLE'; });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('button[data-get]'), function (btn) {
+    btn.addEventListener('click', function () {
+      setOut('loading ' + btn.getAttribute('data-get') + ' …');
+      request(btn.getAttribute('data-get'), { headers: { Accept: 'application/json' } })
+        .then(function (body) { setOut(body); refreshHealth(); })
+        .catch(function (e) { setOut(e.body || e.message); });
+    });
+  });
+
+  function triagePayload() {
+    var symptoms = document.getElementById('symptoms').value
+      .split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var vitals = {};
+    var hr = num('hr'); if (hr !== undefined) vitals.hr = hr;
+    var spo2 = num('spo2'); if (spo2 !== undefined) vitals.oxygenSaturation = spo2;
+    var patientContext = {};
+    var age = num('age'); if (age !== undefined) patientContext.age = age;
+    if (Object.keys(vitals).length) patientContext.vitals = vitals;
+    return { patientId: document.getElementById('patientId').value.trim(), symptoms: symptoms, patientContext: patientContext };
+  }
+
+  function runTriage(url, writeAudit) {
+    badge.textContent = '';
+    setOut('POST ' + url + ' …');
+    request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(triagePayload())
+    }).then(function (body) {
+      setOut(body);
+      var t = body.triage || {};
+      if (t.urgency) {
+        badge.innerHTML = '';
+        var span = document.createElement('span');
+        span.className = 'pill ' + urgencyClass(t.urgency);
+        span.textContent = t.urgency + (t.pathway ? ' → ' + t.pathway : '') + (t.confidence != null ? ' · ' + Math.round(t.confidence * 100) + '% confidence' : '');
+        badge.appendChild(span);
+      }
+      if (writeAudit) refreshHealth();
+    }).catch(function (e) {
+      setOut(e.body || e.message);
+      badge.innerHTML = '';
+      var span = document.createElement('span');
+      span.className = 'pill red';
+      span.textContent = 'request failed';
+      badge.appendChild(span);
+    });
+  }
+
+  document.getElementById('previewBtn').addEventListener('click', function () { runTriage('/triage/preview', false); });
+  document.getElementById('runBtn').addEventListener('click', function () { runTriage('/triage', true); });
+
+  setOut(DOCS);
+  refreshHealth();
+  setInterval(refreshHealth, 15000);
+})();
+</script>
+</body>
+</html>`;
+}
+
 function getClientKey(req: Request): string {
   const forwardedFor = req.header('x-forwarded-for')?.split(',')[0]?.trim();
   return forwardedFor || req.ip || req.socket.remoteAddress || 'unknown';
@@ -1380,7 +1602,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
     req.requestId = req.header('x-request-id')?.trim() || randomUUID();
     res.setHeader('x-request-id', req.requestId);
     res.setHeader('x-content-type-options', 'nosniff');
-    res.setHeader('x-frame-options', 'DENY');
+    // Framing policy: this demo dashboard is meant to be viewable in embedded
+    // previews (iframes), so no restrictive X-Frame-Options is sent by default.
+    // Set ATLAS_FRAME_OPTION=DENY or SAMEORIGIN for hardened deployments.
+    const frameOption = process.env.ATLAS_FRAME_OPTION?.trim().toUpperCase();
+    if (frameOption === 'DENY' || frameOption === 'SAMEORIGIN') {
+      res.setHeader('x-frame-options', frameOption);
+    }
     res.setHeader('referrer-policy', 'no-referrer');
     next();
   });
@@ -1461,7 +1689,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
   );
 
   app.get('/', (_req, res) => {
-    res.json({
+    const docs = {
       name: APP_NAME,
       version: APP_VERSION,
       endpoints: {
@@ -1503,6 +1731,22 @@ export function createApp(options: CreateAppOptions = {}): Express {
         'Side-effect-free preview mode',
       ],
       security: 'SHA-256 cryptographic audit trail with linear append semantics',
+    };
+
+    // Browsers (Accept: text/html) get an interactive dashboard; API clients
+    // and curl (Accept: */* or application/json) still get the JSON docs.
+    // JSON is registered first so */* resolves to JSON (browsers explicitly
+    // advertise text/html, so they still receive the dashboard).
+    res.format({
+      'application/json': () => {
+        res.json(docs);
+      },
+      'text/html': () => {
+        res.type('html').send(renderDashboardHtml(docs));
+      },
+      default: () => {
+        res.json(docs);
+      },
     });
   });
 
