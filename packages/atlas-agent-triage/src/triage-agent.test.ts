@@ -61,7 +61,7 @@ describe('atlas-agent-triage: rule-based clinical engine', () => {
     expect(joined).toContain('penicillin');
   });
 
-  it('classifies a mild headache as ROUTINE / TELEHEALTH', async () => {
+  it('classifies a mild headache as ROUTINE / PRIMARY_CARE', async () => {
     const result = await agent.assessTriage(
       baseRequest({
         symptoms: [{ description: 'mild headache', severity: 'mild', onset: 'gradual' }],

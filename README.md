@@ -35,7 +35,7 @@ protocol surfaces (MCP, A2A, FHIR R4) that any agent platform can plug into.
 - GPT-4 Turbo triage over unstructured symptom narratives, with a deterministic rule-based engine as an always-available fallback
 - ICD-10-mapped differential diagnoses, red-flag detection, vital-sign threshold analysis
 - Medication interaction and contraindication checking against allergies
-- Care pathway routing: ED → Urgent Care → Primary Care → Telehealth
+- Care pathway routing across ED, Urgent Care, and Primary Care
 
 **Safety & security**
 - SHA-256 hash-chained audit log — every event links to its predecessor; tampering breaks chain validation
@@ -45,7 +45,7 @@ protocol surfaces (MCP, A2A, FHIR R4) that any agent platform can plug into.
 
 **Interoperability**
 - MCP servers for audit and consent — usable from any MCP-compatible agent platform
-- A2A message bus with typed handoffs (PENDING → ACCEPTED → IN_PROGRESS → COMPLETED)
+- A2A message bus with typed handoffs (PENDING → ACCEPTED → COMPLETED / FAILED)
 - FHIR R4 client for Patient, Condition, Observation, MedicationRequest, Encounter, Bundle
 - REST API with an interactive dashboard, correlation IDs, and sliding-window rate limiting
 
@@ -176,8 +176,11 @@ degrade to safe, clearly-labeled fallbacks rather than silent defaults.
 ## API Reference
 
 Every response carries a correlation ID (`x-request-id`). Errors return a structured
-envelope: `{ success: false, requestId, code, error }`. Rate limit: 20 requests per 60 s
-per client (tunable, see [Configuration](#configuration)).
+envelope: `{ success: false, requestId, code, error }`. The triage endpoints are
+rate-limited to 20 requests per 60 s per client (tunable, see
+[Configuration](#configuration)); successful responses carry `x-ratelimit-*` headers and
+429s include `retry-after`. Audit summaries are privacy-aware: patients appear only as
+SHA-256 references.
 
 | Endpoint | Method | Description |
 |---|---|---|
@@ -185,7 +188,7 @@ per client (tunable, see [Configuration](#configuration)).
 | `/health` | GET | Liveness, uptime, memory, audit summary (event count, chain state, latest hash) |
 | `/ready` | GET | Readiness check with full audit-chain validation |
 | `/triage/preview` | POST | Side-effect-free triage — no audit events written |
-| `/triage` | POST | Triage + SHA-256-chained audit event |
+| `/triage` | POST | Triage + SHA-256-chained audit session (5 linked events: patient input → consent → triage result → care coordination → session complete) |
 | `/audit?limit=20` | GET | Privacy-aware audit summary (max 100 events) |
 | `/audit/validate` | GET | Full hash-chain validation (`valid`, `totalEvents`) |
 
@@ -276,9 +279,11 @@ Six suites, 39 tests, covering:
 - **A2A** — agent registration/discovery, message delivery, full handoff lifecycle
 - **SHARP** — propagation token creation, validation, tamper rejection, cross-agent propagation
 - **AI core** — rule-based fallback behavior without an API key
+- **Core primitives** — concept-level checks for hash consistency, session state, consent references, circuit-breaker states, FHIR resource shapes, and error/`Result` semantics
 
-Suites live next to the code they test (`packages/*/src/*.test.ts`) and run through a
-single root Jest configuration.
+Package suites live next to the code they test (`packages/*/src/*.test.ts`); a root suite
+in `src/` covers the cross-cutting primitives. All run through a single root Jest
+configuration.
 
 ## Project Structure
 
