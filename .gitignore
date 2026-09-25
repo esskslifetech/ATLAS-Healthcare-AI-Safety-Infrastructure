@@ -79,3 +79,11 @@ jspm_packages/
 
 # DynamoDB Local files
 .dynamodb/
+
+# Explainer video: only intermediates are ignored. Frames, narration audio and
+# the final MP4 stay UNTRACKED but UN-IGNORED so the Arena snapshot preserves
+# them between sessions (gitignored files are pruned); they are never committed.
+explainer-video/clips/
+explainer-video/preview/
+explainer-video/text/
+explainer-video/concat.txt

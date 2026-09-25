@@ -1,0 +1,108 @@
+{
+  "project": "Project ATLAS — Explainer Video",
+  "brand": "ESS KS Life Tech",
+  "theme": "blackboard / chalk lecture",
+  "resolution": "1920x1080",
+  "fps": 30,
+  "scenes": [
+    {
+      "id": "00-title",
+      "title": "PROJECT ATLAS",
+      "subtitle": "AI Clinical Decision Engine",
+      "kicker": "an ESS KS Life Tech open-source project",
+      "image": "frames/scene-00.png",
+      "narration": "Every year, hospitals deploy AI that can read a patient's symptoms faster than any doctor. But almost none of it is wrapped in the safety infrastructure that healthcare actually requires. This is Project ATLAS: an open source AI clinical decision engine, built by ESS KS Life Tech. Eleven TypeScript packages that turn a raw symptom report into a triaged, consented, and fully audited clinical decision. Over the next ten minutes we're going to draw the whole system on this board: how it thinks, how it asks permission, how it proves what it did, and why that audit trail is the most important code in the repository.",
+      "prompt": "A dark green-black chalkboard filling the entire frame, hand-drawn in soft white chalk: a large globe with latitude and longitude lines at the center, a subtle medical cross emblem integrated into the globe, radiating light rays and orbit rings around it, small chalk stars scattered around, chalk dust texture, soft vignette, dramatic side lighting, teacher's blackboard aesthetic, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "01-problem",
+      "title": "THE MISSING INFRASTRUCTURE",
+      "subtitle": "consent · identity · proof",
+      "kicker": "\"I have chest pain and my left arm is numb.\"",
+      "image": "frames/scene-01.png",
+      "narration": "Start with the problem. A patient types: I have chest pain, and my left arm is numb. A language model can classify that in under a second. But before any system touches a medical record, three questions have to be answered. Did the patient consent to this specific use? Who is asking, and are they really who they claim to be? And afterwards, can anyone prove what happened? Miss the first and you have a HIPAA violation. Miss the second and you have a breach. Miss the third and you have no defence. ATLAS is built to answer all three, by default, on every single request.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a worried patient silhouette sitting at a laptop on the left, a speech bubble containing a simple heart and arm sketch, large chalk question marks floating above, a warning triangle, scattered chalk dust, moody side lighting, absolutely no text, no letters, no words, no numbers, blackboard lecture aesthetic, 16:9 wide composition"
+    },
+    {
+      "id": "02-pipeline",
+      "title": "HOW ONE REQUEST FLOWS",
+      "subtitle": "five steps · under three seconds",
+      "kicker": "triage -> consent -> record -> routing -> audit",
+      "image": "frames/scene-02.png",
+      "narration": "Here is the journey of a single request. First, the AI triage agent classifies urgency: GPT-4 Turbo when an API key is configured, otherwise the built-in deterministic clinical engine, which is always available. Second, and this is the important one: consent is verified before any medical history is touched. Third, the patient record is fetched over FHIR R4, the international standard for health data. Fourth, care is routed to the right pathway: emergency department, urgent care, or primary care, with specialist recommendations. Fifth, every step lands in a SHA-256 hash chained audit trail. Triage decisions complete in under three seconds.",
+      "prompt": "A dark chalkboard with a hand-drawn white chalk flowchart of five steps left to right: a chat bubble with a small person, a shield with a checkmark, a medical file folder with a heartbeat line, a hospital building with a cross, and a chain of linked blocks, chalk arrows between each step, chalk dust texture, absolutely no text, no letters, no words, no numbers, blackboard lecture aesthetic, 16:9 wide composition"
+    },
+    {
+      "id": "03-architecture",
+      "title": "THE ARCHITECTURE",
+      "subtitle": "identity · coordinator · agents · tools",
+      "kicker": "SMART on FHIR · A2A bus · SHARP context",
+      "image": "frames/scene-03.png",
+      "narration": "Now the architecture. At the top sits the identity layer: SMART on FHIR, OAuth2 with PKCE, and full token lifecycle management. Below it, the care coordinator, the brain that routes work between agents over an A2A message bus, carrying patient context in SHARP propagation tokens. Four agents hang off that bus: the AI triage agent running GPT-4 Turbo, the rule-based triage agent mapping ICD-10 codes and vital sign thresholds, a patient facing proxy agent, and a referral agent. And underneath everything, the MCP superpowers: consent management and cryptographic audit, exposed as tools that any MCP compatible agent platform can call directly.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk system architecture diagram: layered boxes stacked vertically with connecting lines, a crown-like identity layer at the top with a small key icon, a central hub box in the middle with arrows fanning out to four smaller boxes below, and a wide foundation layer containing two tool boxes, blueprint-like chalk sketch with chalk dust, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "04-packages",
+      "title": "ELEVEN PACKAGES",
+      "subtitle": "one npm workspace · TypeScript strict",
+      "kicker": "atlas-ai-core · atlas-agent-triage · atlas-tool-consent …",
+      "image": "frames/scene-04.png",
+      "narration": "Let's walk the monorepo. Eleven packages, TypeScript strict mode, npm workspaces. Atlas AI core runs the large language model triage with structured output and a rule based fallback. Atlas agent triage is the deterministic clinical engine: urgency classification, red flag detection, ICD-10 differentials, and medication interaction checks against allergies. Atlas agent coordinator orchestrates the care. Atlas agent proxy talks to the patient. Atlas A2A protocol is the message bus with typed handoffs. Atlas STD FHIR is the FHIR R4 client. Then the three safety pillars: atlas tool consent, atlas tool audit, and atlas tool identity. And finally two MCP servers, atlas MCP audit and atlas MCP consent, that expose all of it to any agent platform over standard JSON-RPC.",
+      "prompt": "A dark chalkboard covered in a neat hand-drawn white chalk grid of eleven small package boxes arranged in rows, a few boxes containing tiny chalk icons such as a brain, a stethoscope, a shield, a chain link and a plug, one box highlighted with light chalk shading, chalk dust texture, absolutely no text, no letters, no words, no numbers, blackboard lecture aesthetic, 16:9 wide composition"
+    },
+    {
+      "id": "05-safety",
+      "title": "THE HASH-CHAINED AUDIT TRAIL",
+      "subtitle": "consent first · tamper evident · HIPAA scoped",
+      "kicker": "5 linked events per triage session",
+      "image": "frames/scene-05.png",
+      "narration": "Here is where ATLAS earns its name. The audit logger is a hash chain. Every event stores the SHA-256 hash of the event before it. Change one character in the middle of the log, and every hash after it stops matching. Tamper detection is automatic, not a report someone runs a month later. A single triage session writes five linked events: patient input, consent verification, triage result, care coordination, and session completion. The compliance report can then assert, cryptographically, that the trail is intact and HIPAA compliant. Alongside it sits the consent engine: scope bound policies for reading conditions, medications, observations and encounters; purpose bound to treatment, payment, or research; with expiry, revocation, and a break the glass emergency override at four access levels, from limited through to critical.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a long chain of linked hexagonal blocks running across the board with tiny hash symbol etchings on each link, a magnifying glass held over one link, and beside the chain a shield with a keyhole and a checkmark, chalk dust texture, dramatic lighting, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "06-identity",
+      "title": "IDENTITY & CONTEXT",
+      "subtitle": "SMART on FHIR · OAuth2 + PKCE · SHARP tokens",
+      "kicker": "HMAC-SHA256 signed context across agent boundaries",
+      "image": "frames/scene-06.png",
+      "narration": "Identity is the second pillar. The identity bridge speaks SMART on FHIR. It discovers the authorization server through the dot well-known endpoint, runs OAuth2 with PKCE, using a SHA-256 code challenge so an authorization code cannot be intercepted in transit, and it manages token refresh and the full token lifecycle. Then there is context. When one agent hands work to another, it does not simply pass a patient ID. It passes a SHARP token: an HMAC-SHA256 signed bundle carrying the patient context, the consent scope, and the requester's identity. The receiving agent validates that signature before it acts. Tamper with it, and the handoff is rejected.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a large key and a padlock, an identification badge card, a sealed envelope with a wax seal and ribbon, and two simple abstract figures passing a small signed token between them along a chalk arrow, chalk dust texture, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "07-interop",
+      "title": "PLUGS INTO YOUR STACK",
+      "subtitle": "MCP · A2A · FHIR R4 · REST",
+      "kicker": "correlation IDs · rate limits · privacy-aware audit",
+      "image": "frames/scene-07.png",
+      "narration": "ATLAS does not ask you to adopt a platform. It plugs into yours. Two MCP servers expose audit and consent as tools: log an event, query events, verify the trail, get statistics; request consent, check consent, revoke it, and read its history. The A2A protocol gives you typed handoffs with a full lifecycle: pending, accepted, in progress, completed, or failed and timed out, with circuit breakers guarding every external call. On top sits a REST API with a live dashboard: health and readiness endpoints, a side effect free triage preview, full triage with an audited session, and chain validation. Every response carries a correlation ID, the triage endpoints are rate limited, and audit summaries are privacy aware, because patients appear only as SHA-256 references.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: three plug sockets on the left connected by chalk lines to a central server box in the middle, a browser window sketch containing a small dashboard bar graph, and small envelope icons for messages flowing between network nodes, chalk dust texture, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "08-demo",
+      "title": "MARIA'S MONDAY",
+      "subtitle": "crushing chest pain · age 41 · HR 110 · SpO2 95",
+      "kicker": "EMERGENT -> ED · AMI · chain VALID · HIPAA COMPLIANT",
+      "image": "frames/scene-08.png",
+      "narration": "So let's watch it run. Maria is forty one. She reports crushing chest pain radiating to her left arm, with sweating and nausea. Her vitals: blood pressure one forty over ninety, heart rate one ten, oxygen saturation ninety five. Consent verification: granted, scoped to triage. Triage: emergent, routed to the emergency department, top differential acute myocardial infarction, confidence zero point eight nine. Coordination: emergency escalation, with next steps and notifications to both the patient and the provider. Audit: hash chain valid, HIPAA compliance compliant. The whole scenario runs in about thirty seconds against the public HAPI FHIR sandbox, including live network calls.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a hospital corridor scene with an emergency department entrance and a red cross sign, an ambulance parked outside, a large anatomical heart with an ECG heartbeat line running across it, a clock, and a chalk checkmark, chalk dust texture, dramatic lighting, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "09-engineering",
+      "title": "BUILT LIKE INFRASTRUCTURE",
+      "subtitle": "Result types · circuit breakers · 39 tests · safe fallbacks",
+      "kicker": "MIT licensed · github.com/esskslifetech",
+      "image": "frames/scene-09.png",
+      "narration": "A few engineering notes. Every subsystem returns a composable Result type, so failures are values rather than exceptions. Failures degrade to safe, clearly labelled fallbacks instead of silent defaults. There are thirty nine tests across six suites, covering tamper detection, scope denial, urgency classification, handoff lifecycle, and token validation. But remember, this is a local evaluation build. Before production: set a strong SHARP session secret, lock down CORS and iframe embedding, point at your own authenticated FHIR server, and swap the in-memory audit and consent stores for persistent storage. The infrastructure is MIT licensed and open. Clone it, read the audit logger first, and build the guardrails in from day one.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a set of interlocking gears, a clipboard with a checkmark list, a small shield emblem, a neat stack of books, and three linked circles symbolising open source, chalk dust texture, warm lighting, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    },
+    {
+      "id": "10-endcard",
+      "title": "THANK YOU FOR WATCHING",
+      "subtitle": "Project ATLAS · ESS KS Life Tech",
+      "kicker": "github.com/esskslifetech/ATLAS-Healthcare-AI-Safety-Infrastructure",
+      "image": "frames/scene-10.png",
+      "narration": "This has been Project ATLAS, from ESS KS Life Tech. The repository is public, the audit logger is open, and the guardrails are ready to borrow. Thanks for watching.",
+      "prompt": "A dark chalkboard, hand-drawn white chalk illustration: a globe with a subtle medical cross and an empty ribbon banner beneath it, small chalk stars and a soft chalk dust cloud, elegant minimal centered composition with plenty of empty board space, absolutely no text, no letters, no words, no numbers, 16:9 wide composition"
+    }
+  ]
+}
