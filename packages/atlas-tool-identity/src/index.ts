@@ -39,6 +39,7 @@ export {
   IdentityBridge,
   InMemoryTokenStore,
   createIdentityBridge,
+  normalizeIssuerUrl,
 } from './identity-bridge';
 
 // ==================== Export result type ====================

@@ -21,7 +21,11 @@ export interface SHARPConfig {
 }
 
 const defaultConfig: SHARPConfig = {
-  secretKey: crypto.randomBytes(32).toString('hex'),
+  // Empty means "resolve at construction" (explicit config ->
+  // SHARP_SESSION_SECRET env -> ephemeral random / production failure).
+  // A module-level random default would silently share one secret across
+  // every manager in the process while ignoring the documented env var.
+  secretKey: '',
   fhirTokenTTLMs: 60 * 60 * 1000,   // 1 hour
   consentTokenTTLMs: 24 * 60 * 60 * 1000, // 24 hours
   enableMetrics: true,
@@ -31,6 +35,37 @@ const defaultConfig: SHARPConfig = {
   enableHooks: true,
   cacheTTLMs: 300_000, // 5 minutes
 };
+
+let warnedAboutEphemeralSecret = false;
+
+/**
+ * Resolves the HMAC secret for a SHARP manager. Precedence: explicit config,
+ * then the SHARP_SESSION_SECRET environment variable (documented in the
+ * README/.env.example), then — outside production — an ephemeral per-manager
+ * random secret. In production an unset secret is a hard configuration
+ * error: silently minting tokens with a predictable or per-process secret
+ * breaks cross-instance validation and invites forgery.
+ */
+function resolveSharpSecret(explicitSecret?: string): string {
+  const candidate = explicitSecret?.trim() ? explicitSecret : process.env.SHARP_SESSION_SECRET?.trim();
+  if (candidate) {
+    return candidate;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new SHARPError(
+      'SECRET_REQUIRED',
+      'SHARP_SESSION_SECRET must be set (or a secretKey passed explicitly) in production',
+    );
+  }
+  if (!warnedAboutEphemeralSecret) {
+    warnedAboutEphemeralSecret = true;
+    console.warn(
+      '[atlas-a2a-protocol] No SHARP secret configured: using an ephemeral per-manager secret. ' +
+        'Tokens will not validate across restarts or instances. Set SHARP_SESSION_SECRET in production.',
+    );
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
 
 // ==================== Result Type ====================
 export type Result<T, E = Error> = { ok: true; value: T } | { ok: false; error: E };
@@ -85,7 +120,7 @@ export const SHARPContextSchema = z.object({
   sessionId: z.string(),
   timestamp: z.string(),
   propagationToken: z.string(), // Cryptographic token for context propagation
-  metadata: z.record(z.any()).optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
 });
 
 export const SHARPHandoffSchema = z.object({
@@ -336,8 +371,8 @@ export class SHARPExtensionManager {
   private mutex = new Mutex(); // for shared state
 
   constructor(config?: Partial<SHARPConfig>, hooks?: SHARPHooks) {
-    this.config = { ...defaultConfig, ...config };
-    this.secretKey = this.config.secretKey;
+    this.secretKey = resolveSharpSecret(config?.secretKey);
+    this.config = { ...defaultConfig, ...config, secretKey: this.secretKey };
     this.hooks = hooks || new NoopHooks();
     this.metrics = new MetricsCollector();
     this.logger = new EventLogger();
@@ -475,7 +510,11 @@ export class SHARPExtensionManager {
         context.sessionId,
         context.timestamp
       );
-      const valid = context.propagationToken === expectedToken;
+      const expectedBuf = Buffer.from(expectedToken, 'hex');
+      const providedBuf = Buffer.from(context.propagationToken, 'hex');
+      const valid =
+        providedBuf.length === expectedBuf.length &&
+        crypto.timingSafeEqual(providedBuf, expectedBuf);
       span.end();
       return { ok: true, value: valid };
     } catch (err) {
@@ -706,6 +745,7 @@ export class SHARPExtensionManager {
     const span = this.tracer.startSpan('sharp.generateFHIRToken');
     try {
       const payload = {
+        tokenType: 'fhir',
         patientId,
         scopes,
         issuedAt: new Date().toISOString(),
@@ -738,7 +778,14 @@ export class SHARPExtensionManager {
       const payload = this.verifyToken(token);
       const now = new Date();
       const expiresAt = new Date(payload.expiresAt);
-      const valid = now <= expiresAt;
+      // Token-type separation: a consent token (same signing key, similar
+      // payload shape) must never validate as a FHIR token and vice versa.
+      const valid =
+        payload.tokenType === 'fhir' &&
+        typeof payload.patientId === 'string' &&
+        payload.patientId.length > 0 &&
+        Number.isFinite(expiresAt.getTime()) &&
+        now <= expiresAt;
       const result = valid
         ? { valid: true, patientId: payload.patientId, scopes: payload.scopes }
         : { valid: false };
@@ -762,6 +809,7 @@ export class SHARPExtensionManager {
     const span = this.tracer.startSpan('sharp.generateConsentToken');
     try {
       const payload = {
+        tokenType: 'consent',
         patientId,
         consentScopes,
         issuedAt: new Date().toISOString(),
@@ -794,7 +842,12 @@ export class SHARPExtensionManager {
       const payload = this.verifyToken(token);
       const now = new Date();
       const expiresAt = new Date(payload.expiresAt);
-      if (now > expiresAt) {
+      if (
+        payload.tokenType !== 'consent' ||
+        !Array.isArray(payload.consentScopes) ||
+        !Number.isFinite(expiresAt.getTime()) ||
+        now > expiresAt
+      ) {
         this.metrics.updateCounters('sharp', { tokenValidationFailure: 1 }).catch(console.error);
         span.end();
         return { ok: true, value: { valid: false } };
@@ -873,7 +926,8 @@ export class SHARPExtensionManager {
 
   // ==================== Private Methods ====================
   private generatePropagationToken(patientId: string, sessionId: string, timestamp: string): string {
-    const data = `${patientId}:${sessionId}:${timestamp}`;
+    // JSON tuple encoding avoids delimiter ambiguity between fields.
+    const data = JSON.stringify([patientId, sessionId, timestamp]);
     return crypto.createHmac('sha256', this.secretKey).update(data).digest('hex');
   }
 
@@ -888,18 +942,39 @@ export class SHARPExtensionManager {
   }
 
   private verifyToken(token: string): any {
-    const [encodedHeader, encodedPayload, signature] = token.split('.');
+    if (typeof token !== 'string') {
+      throw new Error('Invalid token');
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      throw new Error('Invalid token format');
+    }
+    const [encodedHeader, encodedPayload, signature] = parts;
+
+    // Pin the algorithm: never let the token header choose verification.
+    let header: any;
+    try {
+      header = JSON.parse(Buffer.from(encodedHeader, 'base64url').toString());
+    } catch {
+      throw new Error('Invalid token header');
+    }
+    if (header?.alg !== 'HS256' || header?.typ !== 'JWT') {
+      throw new Error('Unsupported token header');
+    }
+
     const expectedSignature = crypto.createHmac('sha256', this.secretKey)
       .update(`${encodedHeader}.${encodedPayload}`)
       .digest('base64url');
-    if (signature !== expectedSignature) {
+    const providedBuf = Buffer.from(signature);
+    const expectedBuf = Buffer.from(expectedSignature);
+    if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
       throw new Error('Invalid token signature');
     }
     return JSON.parse(Buffer.from(encodedPayload, 'base64url').toString());
   }
 
   private signAction(agent: string, action: string, handoffId: string): string {
-    const data = `${agent}:${action}:${handoffId}:${new Date().toISOString()}`;
+    const data = JSON.stringify([agent, action, handoffId, new Date().toISOString()]);
     return crypto.createHmac('sha256', this.secretKey).update(data).digest('hex');
   }
 }
@@ -991,7 +1066,7 @@ export class SHARPExtensionAdapter {
   ): Promise<Result<SHARPHandoff>> {
     const span = globalTracer.startSpan('sharpAdapter.createHandoff');
     try {
-      const handoffId = `sharp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const handoffId = `sharp_${randomUUID()}`;
       const handoff = await this.sharpManager.initiateHandoff({
         handoffId,
         fromAgent,

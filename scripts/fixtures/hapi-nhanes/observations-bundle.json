@@ -1,0 +1,82 @@
+{
+  "resourceType": "Bundle",
+  "type": "searchset",
+  "total": 5,
+  "entry": [
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Observation/nhanes-111523-8480-6",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "nhanes-111523-8480-6",
+        "status": "final",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8480-6", "display": "Systolic blood pressure" }],
+          "text": "Systolic blood pressure"
+        },
+        "subject": { "reference": "Patient/nhanes-111523" },
+        "effectiveDateTime": "2026-01-15T09:00:00Z",
+        "valueQuantity": { "value": 116.0, "unit": "mm[Hg]", "system": "http://unitsofmeasure.org", "code": "mm[Hg]" }
+      }
+    },
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Observation/nhanes-111523-8462-4",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "nhanes-111523-8462-4",
+        "status": "final",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8462-4", "display": "Diastolic blood pressure" }],
+          "text": "Diastolic blood pressure"
+        },
+        "subject": { "reference": "Patient/nhanes-111523" },
+        "effectiveDateTime": "2026-01-15T09:00:00Z",
+        "valueQuantity": { "value": 78.0, "unit": "mm[Hg]", "system": "http://unitsofmeasure.org", "code": "mm[Hg]" }
+      }
+    },
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Observation/nhanes-111523-8867-4",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "nhanes-111523-8867-4",
+        "status": "final",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8867-4", "display": "Heart rate" }],
+          "text": "Heart rate"
+        },
+        "subject": { "reference": "Patient/nhanes-111523" },
+        "effectiveDateTime": "2026-01-15T09:00:00Z",
+        "valueQuantity": { "value": 63.0, "unit": "/min", "system": "http://unitsofmeasure.org", "code": "/min" }
+      }
+    },
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Observation/nhanes-114998-8480-6",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "nhanes-114998-8480-6",
+        "status": "final",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8480-6", "display": "Systolic blood pressure" }],
+          "text": "Systolic blood pressure"
+        },
+        "subject": { "reference": "Patient/nhanes-114998" },
+        "effectiveDateTime": "2026-01-15T09:00:00Z",
+        "valueQuantity": { "value": 135.0, "unit": "mm[Hg]", "system": "http://unitsofmeasure.org", "code": "mm[Hg]" }
+      }
+    },
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Observation/nhanes-114998-8867-4",
+      "resource": {
+        "resourceType": "Observation",
+        "id": "nhanes-114998-8867-4",
+        "status": "final",
+        "code": {
+          "coding": [{ "system": "http://loinc.org", "code": "8867-4", "display": "Heart rate" }],
+          "text": "Heart rate"
+        },
+        "subject": { "reference": "Patient/nhanes-114998" },
+        "effectiveDateTime": "2026-01-15T09:00:00Z",
+        "valueQuantity": { "value": 45.0, "unit": "/min", "system": "http://unitsofmeasure.org", "code": "/min" }
+      }
+    }
+  ]
+}

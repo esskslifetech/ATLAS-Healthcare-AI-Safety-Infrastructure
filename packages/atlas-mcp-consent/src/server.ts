@@ -8,22 +8,23 @@ import {
   McpError,
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { randomUUID } from 'crypto';
 
 // ==================== Consent Schemas ====================
 export const ConsentRequestSchema = z.object({
-  patientId: z.string(),
+  patientId: z.string().min(1),
   consentType: z.enum(['TREATMENT', 'RESEARCH', 'DATA_SHARING', 'EMERGENCY']),
-  scope: z.array(z.string()),
+  scope: z.array(z.string().min(1)),
   expiration: z.string().optional(), // ISO datetime
-  providerId: z.string(),
-  purpose: z.string(),
+  providerId: z.string().min(1),
+  purpose: z.string().min(1),
 });
 
 export const ConsentCheckSchema = z.object({
-  patientId: z.string(),
-  consentType: z.string(),
-  action: z.string(),
-  context: z.record(z.any()).optional(),
+  patientId: z.string().min(1),
+  consentType: z.string().min(1),
+  action: z.string().min(1),
+  context: z.record(z.string(), z.any()).optional(),
 });
 
 export type ConsentRequest = z.infer<typeof ConsentRequestSchema>;
@@ -50,11 +51,11 @@ interface AuditEntry {
   details: string;
 }
 
-class ConsentManager {
+export class ConsentManager {
   private consents = new Map<string, ConsentRecord>();
 
   async requestConsent(request: ConsentRequest): Promise<ConsentRecord> {
-    const consentId = `consent_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const consentId = `consent_${randomUUID()}`;
     
     // In a real implementation, this would trigger patient notification
     // For demo purposes, we auto-grant with proper logging
@@ -88,22 +89,25 @@ class ConsentManager {
       return { allowed: false, reason: 'No consent record found' };
     }
 
-    // Find most recent valid consent
-    const validConsent = patientConsents
+    // All currently-valid consents for this patient+type, most recent first.
+    const validConsents = patientConsents
       .filter(c => c.granted && (!c.expiresAt || new Date(c.expiresAt) > new Date()))
-      .sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime())[0];
+      .sort((a, b) => new Date(b.grantedAt).getTime() - new Date(a.grantedAt).getTime());
 
-    if (!validConsent) {
+    if (validConsents.length === 0) {
       return { allowed: false, reason: 'No valid consent found' };
     }
 
-    // Check if action is within scope
-    const actionInScope = validConsent.scope.some(scope => 
-      check.action.toLowerCase().includes(scope.toLowerCase()) ||
-      scope.toLowerCase().includes(check.action.toLowerCase())
+    // Scope check is an EXACT (trimmed, case-insensitive) match against a
+    // granted scope entry. The previous substring test in either direction
+    // authorized empty actions ('' is a substring of everything) and vague
+    // actions like 'read' against a 'read_conditions' grant.
+    const normalizedAction = check.action.trim().toLowerCase();
+    const validConsent = validConsents.find(c =>
+      c.scope.some(scope => scope.trim().toLowerCase() === normalizedAction),
     );
 
-    if (!actionInScope) {
+    if (!validConsent) {
       return { allowed: false, reason: 'Action not within consent scope' };
     }
 
@@ -319,7 +323,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (error instanceof z.ZodError) {
       throw new McpError(
         ErrorCode.InvalidParams,
-        `Invalid arguments: ${error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
+        `Invalid arguments: ${error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
       );
     }
     throw error;
@@ -333,7 +337,11 @@ async function main() {
   console.error('ATLAS MCP Consent Server running on stdio');
 }
 
-main().catch((error) => {
-  console.error('Server error:', error);
-  process.exit(1);
-});
+// Only start stdio transport when run directly, so the manager/schemas can
+// be imported by tests without opening a server.
+if (require.main === module) {
+  main().catch((error) => {
+    console.error('Server error:', error);
+    process.exit(1);
+  });
+}

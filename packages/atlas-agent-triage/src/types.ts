@@ -90,14 +90,14 @@ export const RED_FLAG_DEFINITIONS = {
     reasoning: 'Chest pain with radiation and systemic symptoms suggests potential cardiac emergency',
   },
   NEUROLOGICAL: {
-    symptoms: ['headache', 'confusion', 'weakness', 'numbness', 'vision changes', 'speech difficulty'],
+    symptoms: ['headache', 'confusion', 'weakness', 'numbness', 'vision changes', 'vision loss', 'speech difficulty', 'seizure', 'unconscious', 'unresponsive', 'stroke', 'face droop', 'paralysis'],
     red_flags: ['sudden onset', 'severe headache', 'focal neurological deficit', 'altered mental status'],
     urgency: 'EMERGENT',
     pathway: 'ED',
     reasoning: 'Acute neurological symptoms suggest potential stroke or intracranial pathology',
   },
   RESPIRATORY: {
-    symptoms: ['shortness of breath', 'difficulty breathing', 'wheezing', 'cough'],
+    symptoms: ['shortness of breath', 'difficulty breathing', 'breathing difficulty', 'dyspnea', 'dyspnoea', 'cannot breathe', 'wheezing', 'cough'],
     red_flags: ['severe distress', 'low oxygen saturation', 'stridor', 'rapid onset'],
     urgency: 'EMERGENT',
     pathway: 'ED',
@@ -111,7 +111,7 @@ export const RED_FLAG_DEFINITIONS = {
     reasoning: 'Acute abdominal pain with peritoneal signs suggests surgical emergency',
   },
   PSYCHIATRIC: {
-    symptoms: ['anxiety', 'depression', 'panic', 'agitation'],
+    symptoms: ['anxiety', 'depression', 'panic', 'agitation', 'suicidal', 'self-harm', 'overdose'],
     red_flags: ['suicidal ideation', 'homicidal ideation', 'psychosis', 'severe agitation'],
     urgency: 'EMERGENT',
     pathway: 'ED',
@@ -120,25 +120,60 @@ export const RED_FLAG_DEFINITIONS = {
 } as const;
 
 // Symptom to urgency mapping
+// NOTE: assessSymptomUrgency returns the FIRST matching key (insertion
+// order), so emergent phrases are listed before urgent ones and bare stems
+// ('stroke', 'suicidal', 'unconscious') cover their longer phrasings.
+// Coverage here is a safety floor: a life-threat phrase must classify
+// EMERGENT regardless of the severity/onset qualifiers on the symptom.
 export const SYMPTOM_URGENCY_MAP = {
   // Emergent symptoms
   'chest pain': 'EMERGENT',
   'chest pressure': 'EMERGENT',
+  'heart attack': 'EMERGENT',
   'shortness of breath': 'EMERGENT',
   'difficulty breathing': 'EMERGENT',
+  'breathing difficulty': 'EMERGENT',
+  'cannot breathe': 'EMERGENT',
+  'struggling to breathe': 'EMERGENT',
+  'dyspnea': 'EMERGENT',
+  'dyspnoea': 'EMERGENT',
   'severe bleeding': 'EMERGENT',
+  'uncontrolled bleeding': 'EMERGENT',
+  'heavy bleeding': 'EMERGENT',
   'loss of consciousness': 'EMERGENT',
+  'unconscious': 'EMERGENT',
+  'unresponsive': 'EMERGENT',
   'seizure': 'EMERGENT',
-  'stroke symptoms': 'EMERGENT',
+  'convulsions': 'EMERGENT',
+  'stroke': 'EMERGENT',
+  'face droop': 'EMERGENT',
+  'facial droop': 'EMERGENT',
+  'arm weakness': 'EMERGENT',
+  'leg weakness': 'EMERGENT',
+  'paralysis': 'EMERGENT',
+  'vision loss': 'EMERGENT',
+  'sudden blindness': 'EMERGENT',
   'head injury': 'EMERGENT',
+  'suicidal': 'EMERGENT',
   'suicidal thoughts': 'EMERGENT',
-  
+  'self-harm': 'EMERGENT',
+  'overdose': 'EMERGENT',
+  'anaphylaxis': 'EMERGENT',
+  'throat swelling': 'EMERGENT',
+  'tongue swelling': 'EMERGENT',
+  'lip swelling': 'EMERGENT',
+  'vomiting blood': 'EMERGENT',
+  'coughing blood': 'EMERGENT',
+
   // Urgent symptoms
   'high fever': 'URGENT',
   'severe pain': 'URGENT',
-  'vomiting blood': 'URGENT',
+  'severe abdominal pain': 'URGENT',
+  'abdominal pain': 'URGENT',
+  'stiff neck': 'URGENT',
   'acute confusion': 'URGENT',
   'moderate bleeding': 'URGENT',
+  'vaginal bleeding': 'URGENT',
   
   // Semi-urgent symptoms
   'moderate pain': 'SEMI_URGENT',
@@ -175,6 +210,25 @@ export const ICD10_MAPPINGS = {
     'Abdominal Pain, Unspecified': 'R10.9',
   },
   'shortness of breath': {
+    'Acute Respiratory Failure': 'J96.0',
+    'Pneumonia': 'J18.9',
+    'Pulmonary Embolism': 'I26.9',
+    'Asthma': 'J45.9',
+    'Shortness of Breath': 'R06.02',
+  },
+  'heart attack': {
+    'Acute Myocardial Infarction': 'I21.9',
+    'Unstable Angina': 'I20.0',
+    'Chest Pain, Unspecified': 'R07.9',
+  },
+  'difficulty breathing': {
+    'Acute Respiratory Failure': 'J96.0',
+    'Pneumonia': 'J18.9',
+    'Pulmonary Embolism': 'I26.9',
+    'Asthma': 'J45.9',
+    'Shortness of Breath': 'R06.02',
+  },
+  'dyspnea': {
     'Acute Respiratory Failure': 'J96.0',
     'Pneumonia': 'J18.9',
     'Pulmonary Embolism': 'I26.9',

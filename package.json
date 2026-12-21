@@ -1,7 +1,7 @@
 {
   "name": "atlas-health-agents",
   "version": "1.0.0",
-  "description": "\ud83c\udfe5 ATLAS \u2014 Verifiable Healthcare AI Infrastructure: Clinical AI Safety Infrastructure with Cryptographic Audit Trails and Patient Consent Enforcement",
+  "description": "🏥 ATLAS — Verifiable Healthcare AI Infrastructure: Clinical AI Safety Infrastructure with Cryptographic Audit Trails and Patient Consent Enforcement",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc -b",
@@ -39,9 +39,9 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "fhirclient": "^2.5.2",
-    "openai": "^4.20.1",
+    "openai": "^6.0.0",
     "uuid": "^11.1.1",
-    "zod": "^3.22.4"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/jest": "^29.5.8",

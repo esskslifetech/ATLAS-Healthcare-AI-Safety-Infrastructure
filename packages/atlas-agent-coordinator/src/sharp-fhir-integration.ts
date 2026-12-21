@@ -1,5 +1,5 @@
 import { createAtlasFhir } from '@atlas-std/fhir';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 
@@ -7,36 +7,36 @@ import { z } from 'zod';
 // FHIR SCHEMAS
 // ============================================================================
 
-const CodingSchema = z.object({
+const CodingSchema = z.looseObject({
   system: z.string().min(1).optional(), // URI in FHIR is not always a URL
   code: z.string().min(1).optional(),
   display: z.string().min(1).optional(),
-}).passthrough();
+});
 
-const CodeableConceptSchema = z.object({
+const CodeableConceptSchema = z.looseObject({
   coding: z.array(CodingSchema).optional(),
   text: z.string().min(1).optional(),
-}).passthrough();
+});
 
-const ReferenceSchema = z.object({
+const ReferenceSchema = z.looseObject({
   reference: z.string().min(1),
-}).passthrough();
+});
 
-const QuantitySchema = z.object({
+const QuantitySchema = z.looseObject({
   value: z.number(),
   unit: z.string().min(1),
   system: z.string().min(1).optional(),
   code: z.string().min(1).optional(),
-}).passthrough();
+});
 
-const HumanNameSchema = z.object({
+const HumanNameSchema = z.looseObject({
   use: z.string().min(1).optional(),
   family: z.string().min(1).optional(),
   given: z.array(z.string().min(1)).optional(),
   text: z.string().min(1).optional(),
-}).passthrough();
+});
 
-const DosageInstructionSchema = z.object({
+const DosageInstructionSchema = z.looseObject({
   text: z.string().min(1).optional(),
   timing: z.object({
     repeat: z.object({
@@ -45,18 +45,18 @@ const DosageInstructionSchema = z.object({
       periodUnit: z.string().min(1).optional(),
     }).optional(),
   }).optional(),
-}).passthrough();
+});
 
-export const FhirPatientSchema = z.object({
+export const FhirPatientSchema = z.looseObject({
   id: z.string().min(1),
   resourceType: z.literal('Patient'),
   name: z.array(HumanNameSchema).optional(),
   birthDate: z.string().min(1).optional(),
   gender: z.enum(['male', 'female', 'other', 'unknown']).optional(),
   active: z.boolean().optional(),
-}).passthrough();
+});
 
-export const FhirObservationSchema = z.object({
+export const FhirObservationSchema = z.looseObject({
   id: z.string().min(1),
   resourceType: z.literal('Observation'),
   status: z.string().min(1),
@@ -64,13 +64,13 @@ export const FhirObservationSchema = z.object({
   subject: ReferenceSchema.optional(),
   effectiveDateTime: z.string().min(1).optional(),
   valueQuantity: QuantitySchema.optional(),
-  component: z.array(z.object({
+  component: z.array(z.looseObject({
     code: CodeableConceptSchema,
     valueQuantity: QuantitySchema.optional(),
-  }).passthrough()).optional(),
-}).passthrough();
+  })).optional(),
+});
 
-export const FhirMedicationRequestSchema = z.object({
+export const FhirMedicationRequestSchema = z.looseObject({
   id: z.string().min(1),
   resourceType: z.literal('MedicationRequest'),
   status: z.string().min(1),
@@ -79,9 +79,9 @@ export const FhirMedicationRequestSchema = z.object({
   subject: ReferenceSchema,
   authoredOn: z.string().min(1).optional(),
   dosageInstruction: z.array(DosageInstructionSchema).optional(),
-}).passthrough();
+});
 
-export const FhirConditionSchema = z.object({
+export const FhirConditionSchema = z.looseObject({
   id: z.string().min(1),
   resourceType: z.literal('Condition'),
   clinicalStatus: CodeableConceptSchema.optional(),
@@ -89,7 +89,7 @@ export const FhirConditionSchema = z.object({
   subject: ReferenceSchema,
   recordedDate: z.string().min(1).optional(),
   severity: CodeableConceptSchema.optional(),
-}).passthrough();
+});
 
 export type FhirPatient = z.infer<typeof FhirPatientSchema>;
 export type FhirObservation = z.infer<typeof FhirObservationSchema>;
@@ -747,10 +747,11 @@ export class SHARPFhirIntegration {
       Boolean(this.sharpContext.fhirToken) &&
       this.sharpContext.metadata.fhirScopes.includes(requiredScope);
 
-    return {
-      authorized,
-      token: this.sharpContext.fhirToken,
-    };
+    // Never disclose the raw bearer token on denial: a caller probing with
+    // an ungranted scope must not walk away with a usable credential.
+    return authorized
+      ? { authorized: true, token: this.sharpContext.fhirToken }
+      : { authorized: false };
   }
 
   async getConsentAuthorization(requiredScope: string): Promise<{ authorized: boolean; patientId?: string }> {
@@ -1576,13 +1577,11 @@ export class SHARPFhirIntegration {
   }
 
   private generateToken(namespace: string, payload: Record<string, unknown>): string {
-    const hash = createHash('sha256');
-    hash.update(this.config.sessionSecret);
-    hash.update(':');
-    hash.update(namespace);
-    hash.update(':');
-    hash.update(stableStringify(payload));
-    return hash.digest('base64url');
+    // HMAC-SHA256 keyed by the session secret (not a bare secret||payload
+    // hash, which is not a secure MAC construction).
+    return createHmac('sha256', this.config.sessionSecret)
+      .update(`${namespace}:${stableStringify(payload)}`)
+      .digest('base64url');
   }
 
   private extractPatientInfo(patient: any): PatientInfo {
@@ -1602,6 +1601,12 @@ export class SHARPFhirIntegration {
     );
 
     const vitals: Vitals = {} as Vitals;
+    // Many servers (incl. the public HAPI sandbox / NHANES data) store BP as
+    // standalone 8480-6 / 8462-4 observations rather than an 85354-9 panel.
+    // Track the latest standalone readings and assemble them below, or real
+    // records silently lose their blood pressure.
+    let standaloneSystolic: VitalReading | undefined;
+    let standaloneDiastolic: VitalReading | undefined;
 
     for (const observation of sorted) {
       const codes = new Set((observation.code?.coding ?? []).map((coding: any) => coding.code).filter(isNonEmptyString));
@@ -1627,6 +1632,14 @@ export class SHARPFhirIntegration {
         continue;
       }
 
+      if (!standaloneSystolic && codes.has('8480-6')) {
+        standaloneSystolic = reading;
+      }
+
+      if (!standaloneDiastolic && codes.has('8462-4')) {
+        standaloneDiastolic = reading;
+      }
+
       if (!vitals.heartRate && codes.has('8867-4')) {
         Object.assign(vitals, { heartRate: reading });
       }
@@ -1642,6 +1655,16 @@ export class SHARPFhirIntegration {
       if (!vitals.respiratoryRate && codes.has('9279-1')) {
         Object.assign(vitals, { respiratoryRate: reading });
       }
+    }
+
+    if (!vitals.bloodPressure && standaloneSystolic && standaloneDiastolic) {
+      Object.assign(vitals, {
+        bloodPressure: {
+          systolic: standaloneSystolic.value,
+          diastolic: standaloneDiastolic.value,
+          unit: standaloneSystolic.unit || standaloneDiastolic.unit,
+        },
+      });
     }
 
     return deepFreeze(vitals);
@@ -1818,6 +1841,40 @@ export function createSHARPFhirIntegration(config?: Partial<SHARPFhirConfig>): S
 // UTILITIES
 // ============================================================================
 
+let warnedAboutEphemeralSessionSecret = false;
+
+/**
+ * Resolves the SHARP session HMAC secret. Precedence: explicit config, then
+ * SHARP_SESSION_SECRET, then — outside production — an ephemeral per-instance
+ * random secret. The previous fallback was the hardcoded, publicly known
+ * string 'development-only-secret', which let anyone forge propagation/FHIR/
+ * consent tokens for any deployment that forgot to set the env var.
+ */
+function resolveSessionSecret(explicitSecret?: string): string {
+  const candidate =
+    explicitSecret && explicitSecret.trim().length > 0
+      ? explicitSecret
+      : process.env.SHARP_SESSION_SECRET && process.env.SHARP_SESSION_SECRET.trim().length > 0
+        ? process.env.SHARP_SESSION_SECRET
+        : undefined;
+  if (candidate) {
+    return candidate;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new ConfigurationError(
+      'SHARP_SESSION_SECRET must be set (or sessionSecret passed explicitly) in production',
+    );
+  }
+  if (!warnedAboutEphemeralSessionSecret) {
+    warnedAboutEphemeralSessionSecret = true;
+    console.warn(
+      '[atlas-agent-coordinator] No SHARP session secret configured: using an ephemeral per-instance secret. ' +
+        'Tokens will not validate across restarts or instances. Set SHARP_SESSION_SECRET in production.',
+    );
+  }
+  return randomBytes(32).toString('hex');
+}
+
 function resolveConfig(config: Partial<SHARPFhirConfig>): ResolvedConfig {
   const fhirBaseUrl = config.fhirBaseUrl ?? process.env.FHIR_BASE_URL ?? DEFAULT_FHIR_BASE_URL;
   const timeout = positiveIntegerOrDefault(config.timeout, 30_000);
@@ -1861,10 +1918,7 @@ function resolveConfig(config: Partial<SHARPFhirConfig>): ResolvedConfig {
     retryJitterRatio,
     cacheTTL,
     lockTTL,
-    sessionSecret:
-      config.sessionSecret ??
-      process.env.SHARP_SESSION_SECRET ??
-      'development-only-secret',
+    sessionSecret: resolveSessionSecret(config.sessionSecret),
     now: config.now ?? (() => new Date()),
   });
 }

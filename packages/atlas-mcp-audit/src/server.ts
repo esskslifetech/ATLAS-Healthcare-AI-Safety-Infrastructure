@@ -11,14 +11,19 @@ import { z } from 'zod';
 import { createHash } from 'crypto';
 
 // ==================== Audit Schemas ====================
+const isoTimestamp = z
+  .string()
+  .min(1)
+  .refine((value) => !Number.isNaN(Date.parse(value)), 'must be a parseable timestamp');
+
 export const AuditEventSchema = z.object({
-  eventId: z.string(),
-  timestamp: z.string(),
-  agentId: z.string(),
-  patientId: z.string(),
-  action: z.string(),
+  eventId: z.string().min(1),
+  timestamp: isoTimestamp,
+  agentId: z.string().min(1),
+  patientId: z.string().min(1),
+  action: z.string().min(1),
   resource: z.string().optional(),
-  details: z.record(z.any()).optional(),
+  details: z.record(z.string(), z.any()).optional(),
   previousHash: z.string().optional(),
 });
 
@@ -26,9 +31,9 @@ export const AuditQuerySchema = z.object({
   patientId: z.string().optional(),
   agentId: z.string().optional(),
   action: z.string().optional(),
-  fromTimestamp: z.string().optional(),
-  toTimestamp: z.string().optional(),
-  limit: z.number().default(100),
+  fromTimestamp: isoTimestamp.optional(),
+  toTimestamp: isoTimestamp.optional(),
+  limit: z.number().int().min(0).max(1000).default(100),
 });
 
 export type AuditEvent = z.infer<typeof AuditEventSchema>;
@@ -40,7 +45,7 @@ interface AuditRecord extends AuditEvent {
   signature: string; // In production, this would be a real cryptographic signature
 }
 
-class AuditManager {
+export class AuditManager {
   private events: AuditRecord[] = [];
   private lastHash: string = '';
 
@@ -50,9 +55,10 @@ class AuditManager {
       previousHash: this.lastHash,
     };
 
-    // Create SHA-256 hash of the event data
-    const hash = this.calculateHash(JSON.stringify(eventData));
-    
+    // SHA-256 over a canonical (sorted-key) serialization shared with
+    // verifyAuditTrail(), so key order can never desync creation/verification.
+    const hash = this.hashRecord(eventData);
+
     const record: AuditRecord = {
       ...eventData,
       hash,
@@ -103,7 +109,7 @@ class AuditManager {
       const event = this.events[i];
       
       // Verify hash
-      const expectedData = {
+      const expectedHash = this.hashRecord({
         eventId: event.eventId,
         timestamp: event.timestamp,
         agentId: event.agentId,
@@ -112,9 +118,7 @@ class AuditManager {
         resource: event.resource,
         details: event.details,
         previousHash: event.previousHash,
-      };
-      
-      const expectedHash = this.calculateHash(JSON.stringify(expectedData));
+      });
       
       if (event.hash !== expectedHash) {
         issues.push(`Hash mismatch for event ${event.eventId}`);
@@ -170,9 +174,35 @@ class AuditManager {
     };
   }
 
-  private calculateHash(data: string): string {
-    return createHash('sha256').update(data).digest('hex');
+  private hashRecord(record: {
+    eventId: string;
+    timestamp: string;
+    agentId: string;
+    patientId: string;
+    action: string;
+    resource?: string;
+    details?: Record<string, unknown>;
+    previousHash?: string;
+  }): string {
+    return createHash('sha256').update(stableStringify(record)).digest('hex');
   }
+}
+
+/** Deterministic serialization: keys sorted recursively, undefined dropped. */
+function stableStringify(value: unknown): string {
+  if (value === null || value === undefined) {
+    return 'null';
+  }
+  if (typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
 }
 
 // ==================== MCP Server Implementation ====================
@@ -337,7 +367,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
     if (error instanceof z.ZodError) {
       throw new McpError(
         ErrorCode.InvalidParams,
-        `Invalid arguments: ${error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
+        `Invalid arguments: ${error.issues.map(e => `${e.path.join('.')}: ${e.message}`).join(', ')}`
       );
     }
     throw error;
@@ -351,7 +381,11 @@ async function main() {
   console.error('ATLAS MCP Audit Server running on stdio');
 }
 
-main().catch((error) => {
-  console.error('Server error:', error);
-  process.exit(1);
-});
+// Only start stdio transport when run directly, so the manager/schemas can
+// be imported by tests without opening a server.
+if (require.main === module) {
+  main().catch((error) => {
+    console.error('Server error:', error);
+    process.exit(1);
+  });
+}

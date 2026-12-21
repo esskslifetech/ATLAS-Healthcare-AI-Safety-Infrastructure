@@ -1,0 +1,33 @@
+{
+  "resourceType": "Bundle",
+  "type": "searchset",
+  "total": 1,
+  "entry": [
+    {
+      "fullUrl": "https://hapi.fhir.org/baseR4/Condition/480382",
+      "resource": {
+        "resourceType": "Condition",
+        "id": "480382",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+              "code": "remission"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "http://hl7.org/fhir/sid/icd-10-cm",
+              "code": "C81.10",
+              "display": "Hodgkin lymphoma, nodular sclerosis"
+            }
+          ],
+          "text": "Hodgkin lymphoma, nodular sclerosis"
+        },
+        "subject": { "reference": "Patient/nhanes-114998" }
+      }
+    }
+  ]
+}

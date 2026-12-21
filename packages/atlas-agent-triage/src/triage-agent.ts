@@ -322,8 +322,19 @@ class TriageEngine {
     return maxUrgency;
   }
 
+  /**
+   * A symptom explicitly negated by the patient ("no chest pain",
+   * "denies shortness of breath", "without fever") must not drive urgency,
+   * red flags, or differentials. Only leading negation is honored, which
+   * fails safe: mid-sentence mentions still count as affirmed.
+   */
+  private isNegatedSymptom(description: string): boolean {
+    return /^\s*(no|not|denies|denied|without|absence of)\b/i.test(description);
+  }
+
   private assessVitalSignUrgency(vitalSigns: VitalSigns): TriageUrgency {
     if (vitalSigns.oxygen_saturation && vitalSigns.oxygen_saturation < 90) return 'EMERGENT';
+    if (vitalSigns.oxygen_saturation && vitalSigns.oxygen_saturation <= 92) return 'URGENT';
     if (vitalSigns.blood_pressure_systolic && vitalSigns.blood_pressure_systolic < 90) return 'EMERGENT';
     if (vitalSigns.blood_pressure_systolic && vitalSigns.blood_pressure_systolic > 180) return 'URGENT';
     if (vitalSigns.blood_pressure_diastolic && vitalSigns.blood_pressure_diastolic > 120) return 'URGENT';
@@ -337,8 +348,18 @@ class TriageEngine {
   }
 
   private assessSymptomUrgency(symptom: Symptom): TriageUrgency {
+    if (this.isNegatedSymptom(symptom.description)) return 'ROUTINE';
     const desc = symptom.description.toLowerCase();
-    for (const [symptomKey, urgency] of Object.entries(SYMPTOM_URGENCY_MAP)) {
+    const entries = Object.entries(SYMPTOM_URGENCY_MAP);
+
+    // Emergent phrases always win, even behind qualifiers ("mild chest
+    // pain" remains EMERGENT). The mild-prefix shortcut below therefore
+    // only applies when no emergent phrase is present.
+    for (const [symptomKey, urgency] of entries) {
+      if (urgency === 'EMERGENT' && desc.includes(symptomKey)) return 'EMERGENT';
+    }
+    if (/^\s*mild\b/.test(desc)) return 'ROUTINE';
+    for (const [symptomKey, urgency] of entries) {
       if (desc.includes(symptomKey)) return urgency as TriageUrgency;
     }
     if (symptom.severity === 'severe') return 'URGENT';
@@ -354,6 +375,7 @@ class TriageEngine {
   identifyRedFlags(symptoms: Symptom[], vitalSigns?: VitalSigns): string[] {
     const redFlags: string[] = [];
     for (const symptom of symptoms) {
+      if (this.isNegatedSymptom(symptom.description)) continue;
       const desc = symptom.description.toLowerCase();
       for (const definition of Object.values(RED_FLAG_DEFINITIONS)) {
         if (definition.symptoms.some(s => desc.includes(s))) {
@@ -378,6 +400,7 @@ class TriageEngine {
   generateDifferential(symptoms: Symptom[], medicalHistory?: string[]): DifferentialDiagnosis[] {
     const differential: DifferentialDiagnosis[] = [];
     for (const symptom of symptoms) {
+      if (this.isNegatedSymptom(symptom.description)) continue;
       const desc = symptom.description.toLowerCase();
       for (const [symptomKey, conditions] of Object.entries(ICD10_MAPPINGS)) {
         if (desc.includes(symptomKey)) {

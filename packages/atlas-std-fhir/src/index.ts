@@ -1,12 +1,13 @@
 // ATLAS FHIR Standard Library
 // Universal adapter for HL7 FHIR R4 resources
 
-import { 
-  AtlasFhirClient, 
-  FhirConfig, 
-  FhirConfigSchema, 
-  ClientRetryConfig as RetryConfig, 
-  VendorNormalizer 
+import {
+  AtlasFhirClient,
+  FhirConfig,
+  FhirConfigInput,
+  FhirConfigSchema,
+  ClientRetryConfig as RetryConfig,
+  VendorNormalizer
 } from './client';
 import { 
   FhirSearchBuilder, 
@@ -66,7 +67,7 @@ import {
 } from './resources/Bundle';
 
 // Re-exports
-export { AtlasFhirClient, FhirConfig, FhirConfigSchema, RetryConfig, VendorNormalizer };
+export { AtlasFhirClient, FhirConfig, FhirConfigInput, FhirConfigSchema, RetryConfig, VendorNormalizer };
 export { FhirSearchBuilder, CommonSearches };
 export { applyVendorFixes, detectVendor, normalizeResource, mapVendorFields };
 export { PatientResource, Patient, PatientSchema, PatientIdentifier, PatientContact };
@@ -90,7 +91,7 @@ export class AtlasFhir {
   public referralRequest: ReferralRequestResource;
   public bundle: BundleResource;
 
-  constructor(config: FhirConfig, retryConfig?: RetryConfig) {
+  constructor(config: FhirConfigInput, retryConfig?: RetryConfig) {
     this.client = new AtlasFhirClient(config, retryConfig);
     
     // Initialize resource classes
@@ -135,6 +136,6 @@ export class AtlasFhir {
 }
 
 // Factory function for easy instantiation
-export function createAtlasFhir(config: FhirConfig, retryConfig?: RetryConfig): AtlasFhir {
+export function createAtlasFhir(config: FhirConfigInput, retryConfig?: RetryConfig): AtlasFhir {
   return new AtlasFhir(config, retryConfig);
 }

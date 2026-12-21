@@ -1,0 +1,29 @@
+{
+  "resourceType": "Patient",
+  "id": "nhanes-114998",
+  "meta": {
+    "tag": [
+      {
+        "system": "http://karyon.bio/fhir/CodeSystem/data-provenance",
+        "code": "synthetic-identity",
+        "display": "Real NHANES measurements; name, MRN and birth date are generated"
+      }
+    ]
+  },
+  "identifier": [
+    {
+      "system": "http://karyon.bio/fhir/sid/nhanes-seqn",
+      "value": "114998"
+    }
+  ],
+  "active": true,
+  "name": [
+    {
+      "use": "official",
+      "family": "Mercado",
+      "given": ["Amos"]
+    }
+  ],
+  "gender": "male",
+  "birthDate": "1945-12-19"
+}

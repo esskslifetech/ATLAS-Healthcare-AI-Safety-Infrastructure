@@ -1,0 +1,29 @@
+{
+  "resourceType": "Patient",
+  "id": "nhanes-111523",
+  "meta": {
+    "tag": [
+      {
+        "system": "http://karyon.bio/fhir/CodeSystem/data-provenance",
+        "code": "synthetic-identity",
+        "display": "Real NHANES measurements; name, MRN and birth date are generated"
+      }
+    ]
+  },
+  "identifier": [
+    {
+      "system": "http://karyon.bio/fhir/sid/nhanes-seqn",
+      "value": "111523"
+    }
+  ],
+  "active": true,
+  "name": [
+    {
+      "use": "official",
+      "family": "Pemberton",
+      "given": ["Josephine"]
+    }
+  ],
+  "gender": "female",
+  "birthDate": "1966-08-25"
+}

@@ -47,9 +47,12 @@ describe('atlas-tool-audit: SHA-256 hash chain', () => {
     await logOne(audit, 'READ');
     await logOne(audit, 'UPDATE');
 
-    // Mutate a stored event behind the logger's back.
-    const events = await (audit as any).store.getAllEvents();
-    events[0].action = 'DELETE';
+    // Mutate a stored event behind the logger's back, simulating a
+    // storage-level edit (e.g. direct DB tampering). getAllEvents() now
+    // returns deep copies, so this reaches into the internal store array
+    // the way an attacker with storage access would.
+    const internalEvents = (audit as any).store.events;
+    internalEvents[0].action = 'DELETE';
 
     const validation = await audit.validateChain();
     expect(validation.ok).toBe(true);

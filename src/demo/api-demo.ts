@@ -8,7 +8,7 @@ import express, {
   type RequestHandler,
   type Response,
 } from 'express';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { type Server } from 'node:http';
 
 const APP_NAME = 'ATLAS Verifiable Healthcare AI API';
@@ -224,6 +224,73 @@ const FOLLOW_UP_MINUTES_BY_URGENCY = {
 
 const NEGATION_PREFIXES = ['no ', 'denies ', 'without '] as const;
 
+/**
+ * Life-threat symptom phrases. Matching is substring-based over affirmed
+ * (non-negated) symptoms; negations are filtered by SymptomMatcher, so
+ * "no chest pain" cannot trigger these while "denies any chest pain" style
+ * over-triage remains the safe failure mode. Keep this list broad: in the
+ * API engine anything unrecognized falls through to SEMI_URGENT, so a
+ * missing phrase is an under-triage bug (seizure/unconscious/suicidal
+ * presentations previously routed to primary care).
+ */
+const EMERGENT_RED_FLAG_PHRASES = [
+  'chest pain',
+  'chest pressure',
+  'heart attack',
+  'shortness of breath',
+  'difficulty breathing',
+  'breathing difficulty',
+  'cannot breathe',
+  "can't breathe",
+  'struggling to breathe',
+  'dyspnea',
+  'dyspnoea',
+  'fainting',
+  'passed out',
+  'loss of consciousness',
+  'unconscious',
+  'unresponsive',
+  'seizure',
+  'convulsions',
+  'confusion',
+  'slurred speech',
+  'face droop',
+  'facial droop',
+  'one-sided weakness',
+  'arm weakness',
+  'leg weakness',
+  'paralysis',
+  'stroke',
+  'vision loss',
+  'sudden blindness',
+  'suicidal',
+  'self-harm',
+  'self harm',
+  'overdose',
+  'anaphylaxis',
+  'throat swelling',
+  'tongue swelling',
+  'lip swelling',
+  'lips swelling',
+  'vomiting blood',
+  'coughing blood',
+  'vomiting up blood',
+  'severe bleeding',
+  'uncontrolled bleeding',
+  'heavy bleeding',
+] as const;
+
+const URGENT_RED_FLAG_PHRASES = [
+  'severe abdominal pain',
+  'abdominal pain',
+  'worst headache',
+  'rigid abdomen',
+  'blood in stool',
+  'black stools',
+  'severe dehydration',
+  'persistent vomiting',
+] as const;
+
 function parseEnvInteger(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw == null || raw.trim() === '') {
@@ -250,7 +317,11 @@ function loadConfigFromEnv(): AtlasConfig {
     jsonBodyLimit: process.env.ATLAS_JSON_LIMIT ?? '32kb',
     auditReportLimit: parseEnvInteger('ATLAS_AUDIT_REPORT_LIMIT', 20, 1, 100),
     requireExplicitConsent: process.env.ATLAS_REQUIRE_EXPLICIT_CONSENT === 'true',
-    trustProxy: process.env.ATLAS_TRUST_PROXY !== 'false',
+    // Secure by default: X-Forwarded-For is only honored when the operator
+    // explicitly declares a trusted reverse proxy (ATLAS_TRUST_PROXY=true).
+    // Trusting it by default lets any direct client spoof its IP and bypass
+    // rate limiting (Express derives req.ip from XFF when trust-proxy is on).
+    trustProxy: process.env.ATLAS_TRUST_PROXY === 'true',
     rateLimit: {
       windowMs: parseEnvInteger('ATLAS_RATE_LIMIT_WINDOW_MS', 60_000, 1_000, 3_600_000),
       maxRequests: parseEnvInteger('ATLAS_RATE_LIMIT_MAX_REQUESTS', 20, 1, 10_000),
@@ -293,8 +364,18 @@ function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-function shortHash(value: string): string {
-  return sha256Hex(value); // Show full SHA-256 hash instead of truncating
+/**
+ * Keyed reference for patientIds in audit summaries. A plain SHA-256 of a
+ * low-entropy patient id (e.g. "maria-1") is trivially reversible by anyone
+ * who can guess ids, letting unauthenticated /audit callers confirm and
+ * correlate patients. HMAC with a per-process secret keeps refs stable
+ * within a process lifetime (the audit store is in-memory) without being
+ * recomputable by third parties.
+ */
+const PATIENT_REF_SECRET = randomBytes(32);
+
+function patientRefHash(value: string): string {
+  return createHmac('sha256', PATIENT_REF_SECRET).update(value).digest('hex');
 }
 
 function stableStringify(value: unknown): string {
@@ -411,6 +492,10 @@ class SymptomMatcher {
   getText(): string {
     return this.symptomText;
   }
+
+  affirmed(): readonly string[] {
+    return this.symptoms;
+  }
 }
 
 export class TriageEngine {
@@ -425,33 +510,19 @@ export class TriageEngine {
     const riskProfile = this.calculateRiskProfile(patientContext);
 
     if (
-      matcher.hasAny([
-        'chest pain',
-        'heart attack',
-        'shortness of breath',
-        'difficulty breathing',
-        'trouble breathing',
-        'fainting',
-        'passed out',
-        'confusion',
-        'slurred speech',
-        'face droop',
-        'one-sided weakness',
-      ]) ||
+      matcher.hasAny(EMERGENT_RED_FLAG_PHRASES) ||
+      matcher.hasPhrase('trouble breathing') ||
+      // Bleeding in pregnancy is an obstetric emergency until proven otherwise.
+      (patientContext?.pregnancy === true &&
+        matcher.hasAny(['vaginal bleeding', 'bleeding', 'hemorrhage', 'haemorrhage'])) ||
       (patientContext?.vitals?.oxygenSaturation != null && patientContext.vitals.oxygenSaturation <= 92)
     ) {
       const redFlags = uniqueStrings([
-        ...matcher.matched([
-          'chest pain',
-          'heart attack',
-          'shortness of breath',
-          'difficulty breathing',
-          'fainting',
-          'confusion',
-          'slurred speech',
-          'face droop',
-          'one-sided weakness',
-        ]),
+        ...matcher.matched([...EMERGENT_RED_FLAG_PHRASES, 'trouble breathing']),
+        ...(patientContext?.pregnancy === true &&
+        matcher.hasAny(['vaginal bleeding', 'bleeding', 'hemorrhage', 'haemorrhage'])
+          ? ['bleeding in pregnancy']
+          : []),
         ...(patientContext?.vitals?.oxygenSaturation != null && patientContext.vitals.oxygenSaturation <= 92
           ? ['low oxygen saturation']
           : []),
@@ -478,10 +549,37 @@ export class TriageEngine {
       });
     }
 
+    // "Mild ..." qualifiers damp generic urgent phrases (e.g. mild
+    // abdominal pain) but never the emergent list above.
+    const hasUrgentPhrase = matcher
+      .affirmed()
+      .some((s) => !s.startsWith('mild ') && URGENT_RED_FLAG_PHRASES.some((p) => s.includes(p)));
+    if (hasUrgentPhrase) {
+      return this.buildAssessment({
+        urgency: 'URGENT',
+        pathway: 'URGENT_CARE',
+        matchedRule: 'urgent_red_flags',
+        baseConfidence: 0.78,
+        riskProfile,
+        normalizedSymptoms,
+        reasoning:
+          'Symptoms include features that need same-day urgent evaluation. Escalate to emergency care if they worsen.',
+        redFlags: matcher.matched(URGENT_RED_FLAG_PHRASES),
+        recommendations: [
+          'Seek urgent care within 4 hours',
+          'Escalate to emergency care if symptoms worsen rapidly',
+          'Do not delay care to see whether it resolves on its own',
+        ],
+        selfCareTips: ['Monitor symptoms while arranging care', 'Note when symptoms started and what makes them worse'],
+      });
+    }
+
     if (
       (matcher.hasPhrase('fever') && matcher.hasAny(['headache', 'stiff neck', 'rash'])) ||
       matcher.hasAny(['persistent vomiting', 'severe dehydration']) ||
-      (matcher.hasPhrase('fever') && riskProfile.score >= 0.25)
+      (matcher.hasPhrase('fever') && riskProfile.score >= 0.25) ||
+      // Fever in an infant under 1 year is urgent until evaluated.
+      (matcher.hasPhrase('fever') && patientContext?.age != null && patientContext.age < 1)
     ) {
       const urgentRedFlags = uniqueStrings([
         ...matcher.matched(['fever', 'headache', 'stiff neck', 'rash', 'persistent vomiting', 'severe dehydration']),
@@ -744,51 +842,56 @@ export class InMemoryAuditStore implements AuditStore {
   async getSummary(): Promise<AuditSummary> {
     return this.mutex.runExclusive(() => ({
       totalEvents: this.events.length,
-      chainValid: true,
+      // Previously hardcoded true: /health reported a valid chain even if
+      // stored events had been tampered with. Validate for real.
+      chainValid: this.validateLocked().valid,
       latestHash: this.events.at(-1)?.hash ?? GENESIS_HASH,
     }));
   }
 
   async validateChain(): Promise<AuditValidationResult> {
-    return this.mutex.runExclusive(() => {
-      for (let index = 0; index < this.events.length; index += 1) {
-        const current = this.events[index];
-        const expectedPreviousHash = index === 0 ? GENESIS_HASH : this.events[index - 1]!.hash;
-        const recomputedHash = computeAuditHash({
-          id: current.id,
-          sequence: current.sequence,
-          type: current.type,
-          requestId: current.requestId,
-          patientId: current.patientId,
-          details: current.details,
-          occurredAt: current.occurredAt,
-          previousHash: current.previousHash,
-        });
+    return this.mutex.runExclusive(() => this.validateLocked());
+  }
 
-        if (current.previousHash !== expectedPreviousHash) {
-          return {
-            valid: false,
-            totalEvents: this.events.length,
-            breakIndex: index,
-            reason: 'previousHash mismatch',
-          };
-        }
+  /** Caller must hold the mutex. */
+  private validateLocked(): AuditValidationResult {
+    for (let index = 0; index < this.events.length; index += 1) {
+      const current = this.events[index];
+      const expectedPreviousHash = index === 0 ? GENESIS_HASH : this.events[index - 1]!.hash;
+      const recomputedHash = computeAuditHash({
+        id: current.id,
+        sequence: current.sequence,
+        type: current.type,
+        requestId: current.requestId,
+        patientId: current.patientId,
+        details: current.details,
+        occurredAt: current.occurredAt,
+        previousHash: current.previousHash,
+      });
 
-        if (current.hash !== recomputedHash) {
-          return {
-            valid: false,
-            totalEvents: this.events.length,
-            breakIndex: index,
-            reason: 'hash mismatch',
-          };
-        }
+      if (current.previousHash !== expectedPreviousHash) {
+        return {
+          valid: false,
+          totalEvents: this.events.length,
+          breakIndex: index,
+          reason: 'previousHash mismatch',
+        };
       }
 
-      return {
-        valid: true,
-        totalEvents: this.events.length,
-      };
-    });
+      if (current.hash !== recomputedHash) {
+        return {
+          valid: false,
+          totalEvents: this.events.length,
+          breakIndex: index,
+          reason: 'hash mismatch',
+        };
+      }
+    }
+
+    return {
+      valid: true,
+      totalEvents: this.events.length,
+    };
   }
 }
 
@@ -968,7 +1071,7 @@ export class AtlasAPISystem {
         type: event.type,
         occurredAt: event.occurredAt,
         requestId: event.requestId,
-        patientRef: event.patientId ? shortHash(event.patientId) : undefined,
+        patientRef: event.patientId ? patientRefHash(event.patientId) : undefined,
         outcome: extractAuditOutcome(event.details),
       })),
     };
@@ -1391,9 +1494,14 @@ function renderDashboardHtml(docs: unknown): string {
 </html>`;
 }
 
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
 function getClientKey(req: Request): string {
-  const forwardedFor = req.header('x-forwarded-for')?.split(',')[0]?.trim();
-  return forwardedFor || req.ip || req.socket.remoteAddress || 'unknown';
+  // Use Express's proxy-aware client IP (honors the trust-proxy setting).
+  // The previous implementation trusted the first X-Forwarded-For value
+  // unconditionally, so any direct client could rotate fake IPs and bypass
+  // the rate limit entirely (also letting one client frame another).
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 function asRecord(value: unknown, fieldName: string): Record<string, unknown> {
@@ -1570,6 +1678,31 @@ function parseLimitQuery(value: unknown, fallback: number): number {
   return clamp(parsed, 1, 100);
 }
 
+/**
+ * Maps framework errors onto the API error envelope. body-parser rejects
+ * malformed JSON with a SyntaxError (type 'entity.parse.failed') and
+ * oversized bodies with PayloadTooLargeError (type 'entity.too.large');
+ * both previously surfaced as opaque 500s.
+ */
+function toAppError(error: unknown): AppError {
+  if (error instanceof AppError) {
+    return error;
+  }
+
+  const type = (error as { type?: unknown } | null)?.type;
+  if (type === 'entity.parse.failed') {
+    return new AppError(400, 'VALIDATION_ERROR', 'Malformed JSON body');
+  }
+  if (type === 'entity.too.large') {
+    return new AppError(413, 'PAYLOAD_TOO_LARGE', 'Request body too large');
+  }
+
+  return new AppError(500, 'INTERNAL_ERROR', 'Internal server error', undefined, {
+    expose: false,
+    cause: error instanceof Error ? error : undefined,
+  });
+}
+
 function asyncHandler(
   handler: (req: Request, res: Response, next: NextFunction) => Promise<void> | void,
 ): RequestHandler {
@@ -1599,7 +1732,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(express.json({ limit: config.jsonBodyLimit }));
 
   app.use((req, res, next) => {
-    req.requestId = req.header('x-request-id')?.trim() || randomUUID();
+    // Reflect only well-formed correlation ids; arbitrary header values
+    // (CR/LF, multi-KB strings) would otherwise throw on setHeader or
+    // poison downstream logs that embed the id.
+    const incomingRequestId = req.header('x-request-id')?.trim();
+    req.requestId =
+      incomingRequestId && REQUEST_ID_PATTERN.test(incomingRequestId)
+        ? incomingRequestId
+        : randomUUID();
     res.setHeader('x-request-id', req.requestId);
     res.setHeader('x-content-type-options', 'nosniff');
     // Framing policy: this demo dashboard is meant to be viewable in embedded
@@ -1760,15 +1900,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
   });
 
   const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
-    const appError =
-      error instanceof AppError
-        ? error
-        : new AppError(500, 'INTERNAL_ERROR', 'Internal server error', undefined, {
-            expose: false,
-            cause: error instanceof Error ? error : undefined,
-          });
+    const appError = toAppError(error);
 
-    if (!(error instanceof AppError)) {
+    // Only unexpected 5xx errors are logged, with their stack. Client
+    // errors (body-parser failures echo the raw request body in the error
+    // object) must not be dumped into logs.
+    if (appError.statusCode >= 500 && !(error instanceof AppError)) {
       console.error(`[${req.requestId ?? 'unknown-request'}]`, error);
     }
 

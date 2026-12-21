@@ -680,7 +680,7 @@ export class BundleResource {
       z.any().parse(bundle);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        errors.push(...error.errors.map(e => `${e.path.join('.')}: ${e.message}`));
+        errors.push(...error.issues.map(e => `${e.path.join('.')}: ${e.message}`));
       }
     }
     // Additional validation

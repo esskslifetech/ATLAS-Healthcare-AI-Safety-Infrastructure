@@ -326,7 +326,7 @@ export type ResourceReference = z.infer<typeof ResourceReferenceSchema>;
 export const PerformanceMetricsSchema = z.object({
   session_id: z.string(),
   total_duration: z.number(), // seconds
-  agent_durations: z.record(z.number()), // per agent
+  agent_durations: z.record(z.string(), z.number()), // per agent
   state_transitions: z.number(),
   decisions_made: z.number(),
   resources_created: z.number(),

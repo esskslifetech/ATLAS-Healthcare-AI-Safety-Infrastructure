@@ -177,7 +177,9 @@ class AuditStore {
   async appendEvent(event: AuditEvent): Promise<void> {
     const release = await this.lock.acquire();
     try {
-      this.events.push(event);
+      // Store a deep copy: callers keep a reference to the object they
+      // passed in, and must not be able to rewrite history by mutating it.
+      this.events.push(structuredClone(event));
       this.lastHash = event.hash;
     } finally {
       release();
@@ -214,7 +216,8 @@ class AuditStore {
 
       const offset = query.offset || 0;
       const limit = query.limit ?? this.defaultPageSize();
-      return filtered.slice(offset, offset + limit);
+      // Return deep copies so callers cannot mutate stored events.
+      return filtered.slice(offset, offset + limit).map((e) => structuredClone(e));
     } finally {
       release();
     }
@@ -309,7 +312,9 @@ class AuditStore {
   async getAllEvents(): Promise<AuditEvent[]> {
     const release = await this.lock.acquire();
     try {
-      return [...this.events];
+      // Deep copies: validateChain() recomputes hashes from these objects,
+      // and no caller may rewrite a stored event through a leaked reference.
+      return this.events.map((e) => structuredClone(e));
     } finally {
       release();
     }
@@ -336,6 +341,11 @@ export class AuditLogger {
   private metrics: MetricsCollector;
   private logger: EventLogger;
   private tracer: Tracer;
+  // Serializes "read last hash -> compute hash -> append" so concurrent
+  // logEvent() calls form ONE linear chain instead of forking: without this,
+  // parallel writers all read the same previousHash and every event after
+  // the first in a batch fails chain validation.
+  private appendMutex = new Mutex();
 
   constructor(config: Partial<AuditLoggerConfig> = {}) {
     this.config = { ...defaultConfig, ...config };
@@ -352,38 +362,44 @@ export class AuditLogger {
     try {
       const eventId = uuidv4();
       const timestamp = new Date().toISOString();
-      const previousHash = await this.store.getLastHash();
 
-      const auditEvent: AuditEvent = {
-        id: eventId,
-        event_id: eventId,
-        timestamp,
-        type: event.type || 'AUDIT_EVENT',
-        source: event.source || 'audit-logger',
-        actor: event.actor || { id: 'unknown', type: 'system', name: 'Unknown Actor' },
-        action: event.action || 'SYSTEM_EVENT',
-        resource: event.resource || { type: 'unknown', id: 'unknown' },
-        patient_id: event.patient_id,
-        purpose: event.purpose,
-        consent_ref: event.consent_ref,
-        result: event.result || 'success',
-        details: event.details,
-        metadata: {
-          ...event.metadata,
-          system_version: '1.0.0',
-          environment: this.config.environment,
-        },
-        hash: '',
-        previous_hash: previousHash || undefined,
-      };
+      // The previous-hash read, hash computation and append must be atomic
+      // with respect to other logEvent() calls (see appendMutex above).
+      const validated = await this.appendMutex.runExclusive(async () => {
+        const previousHash = await this.store.getLastHash();
 
-      const validated = AuditEventSchema.parse(auditEvent);
-      // Hash over the canonical stored shape EXCLUDING the hash field itself,
-      // so that validateChain() (which recomputes from the stored event minus
-      // its hash) always derives the identical digest.
-      const { hash: _hashPlaceholder, ...hashInput } = validated;
-      validated.hash = this.calculateHash(hashInput);
-      await this.store.appendEvent(validated);
+        const auditEvent: AuditEvent = {
+          id: eventId,
+          event_id: eventId,
+          timestamp,
+          type: event.type || 'AUDIT_EVENT',
+          source: event.source || 'audit-logger',
+          actor: event.actor || { id: 'unknown', type: 'system', name: 'Unknown Actor' },
+          action: event.action || 'SYSTEM_EVENT',
+          resource: event.resource || { type: 'unknown', id: 'unknown' },
+          patient_id: event.patient_id,
+          purpose: event.purpose,
+          consent_ref: event.consent_ref,
+          result: event.result || 'success',
+          details: event.details,
+          metadata: {
+            ...event.metadata,
+            system_version: '1.0.0',
+            environment: this.config.environment,
+          },
+          hash: '',
+          previous_hash: previousHash || undefined,
+        };
+
+        const parsed = AuditEventSchema.parse(auditEvent);
+        // Hash over the canonical stored shape EXCLUDING the hash field itself,
+        // so that validateChain() (which recomputes from the stored event minus
+        // its hash) always derives the identical digest.
+        const { hash: _hashPlaceholder, ...hashInput } = parsed;
+        parsed.hash = this.calculateHash(hashInput);
+        await this.store.appendEvent(parsed);
+        return parsed;
+      });
 
       const duration = Date.now() - startTime;
       this.recordMetrics('logEvent', validated.action, validated.result, true);
@@ -736,8 +752,13 @@ export class AuditLogger {
 
   // ==================== Private Helpers ====================
   private calculateHash(event: Omit<AuditEvent, 'hash'>): string {
-    const stringified = JSON.stringify(event, Object.keys(event).sort());
-    return createHash(this.config.hashAlgorithm).update(stringified).digest('hex');
+    // Canonical-hash note: the previous implementation used
+    // JSON.stringify(event, Object.keys(event).sort()), whose replacer array
+    // filters keys at EVERY nesting level to the top-level key set. Nested
+    // fields such as metadata.* and actor.name/role were silently excluded
+    // from the digest, so tampering with them went undetected. The recursive
+    // stable stringify below covers every field at every depth.
+    return createHash(this.config.hashAlgorithm).update(stableStringify(event)).digest('hex');
   }
 
   private calculateExportChecksum(events: AuditEvent[]): string {
@@ -767,4 +788,25 @@ export class AuditLogger {
 // ==================== Convenience Factory ====================
 export function createAuditLogger(config?: Partial<AuditLoggerConfig>): AuditLogger {
   return new AuditLogger(config);
+}
+/**
+ * Deterministic JSON serialization: object keys sorted recursively,
+ * `undefined` object properties dropped (matching JSON.stringify semantics),
+ * array order preserved. Used for hash-chain digests so that every field at
+ * every nesting depth is covered by the hash.
+ */
+function stableStringify(value: unknown): string {
+  if (value === null || value === undefined) {
+    return 'null';
+  }
+  if (typeof value !== 'object') {
+    return JSON.stringify(value) ?? 'null';
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
 }

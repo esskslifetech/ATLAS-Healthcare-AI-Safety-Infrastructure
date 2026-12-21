@@ -154,8 +154,10 @@ export class InMemoryConsentStorage implements ConsentStorage {
       const id = randomUUID();
       const policyWithId = { ...validated, id, version: 1 };
       this.policies.set(id, policyWithId);
-      this.policyHistory.set(id, [policyWithId]);
-      return policyWithId;
+      this.policyHistory.set(id, [structuredClone(policyWithId)]);
+      // Return a copy: handing out the stored reference would let callers
+      // widen scopes/expiry by mutating the returned object.
+      return structuredClone(policyWithId);
     });
   }
 
@@ -168,7 +170,7 @@ export class InMemoryConsentStorage implements ConsentStorage {
             this.updatePolicyLocked(policy.id!, { ...policy, status: CONSENT_STATUS.EXPIRED });
             continue;
           }
-          return policy;
+          return structuredClone(policy);
         }
       }
       return null;
@@ -176,7 +178,10 @@ export class InMemoryConsentStorage implements ConsentStorage {
   }
 
   async getPolicyById(id: string): Promise<ConsentPolicy | null> {
-    return this.mutex.runExclusive(() => this.policies.get(id) ?? null);
+    return this.mutex.runExclusive(() => {
+      const policy = this.policies.get(id);
+      return policy ? structuredClone(policy) : null;
+    });
   }
 
   /**
@@ -190,9 +195,9 @@ export class InMemoryConsentStorage implements ConsentStorage {
     const newVersion = { ...validated, id, version: (existing.version || 0) + 1 };
     this.policies.set(id, newVersion);
     const history = this.policyHistory.get(id) || [];
-    history.push(newVersion);
+    history.push(structuredClone(newVersion));
     this.policyHistory.set(id, history);
-    return newVersion;
+    return structuredClone(newVersion);
   }
 
   async updatePolicy(id: string, policy: ConsentPolicy): Promise<ConsentPolicy> {
@@ -209,12 +214,16 @@ export class InMemoryConsentStorage implements ConsentStorage {
 
   async getPatientPolicies(patientId: string): Promise<ConsentPolicy[]> {
     return this.mutex.runExclusive(() =>
-      Array.from(this.policies.values()).filter(p => p.patient_id === patientId)
+      Array.from(this.policies.values())
+        .filter(p => p.patient_id === patientId)
+        .map(p => structuredClone(p))
     );
   }
 
   async getPolicyHistory(policyId: string): Promise<ConsentPolicy[]> {
-    return this.mutex.runExclusive(() => this.policyHistory.get(policyId) ?? []);
+    return this.mutex.runExclusive(() =>
+      (this.policyHistory.get(policyId) ?? []).map(p => structuredClone(p))
+    );
   }
 
   async createDecision(decision: ConsentDecision): Promise<ConsentDecision> {
@@ -223,19 +232,22 @@ export class InMemoryConsentStorage implements ConsentStorage {
       const id = randomUUID();
       const decisionWithId = { ...validated, id };
       this.decisions.set(id, decisionWithId);
-      return decisionWithId;
+      return structuredClone(decisionWithId);
     });
   }
 
   async getDecision(requestId: string): Promise<ConsentDecision | null> {
-    return this.mutex.runExclusive(() => this.decisions.get(requestId) ?? null);
+    return this.mutex.runExclusive(() => {
+      const decision = this.decisions.get(requestId);
+      return decision ? structuredClone(decision) : null;
+    });
   }
 
   async addAuditEntry(entry: ConsentAuditEntry): Promise<ConsentAuditEntry> {
     return this.mutex.runExclusive(() => {
       const validated = ConsentAuditEntrySchema.parse(entry);
       this.audit.push(validated);
-      return validated;
+      return structuredClone(validated);
     });
   }
 
@@ -244,7 +256,8 @@ export class InMemoryConsentStorage implements ConsentStorage {
       const entries = this.audit
         .filter(e => e.patient_id === patientId)
         .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      return limit ? entries.slice(0, limit) : entries;
+      const selected = limit ? entries.slice(0, limit) : entries;
+      return selected.map(e => structuredClone(e));
     });
   }
 
@@ -533,13 +546,14 @@ class PolicyCache {
         this.cache.delete(key);
         return null;
       }
-      return entry.value;
+      // Copy out: a cached reference must never be mutable by callers.
+      return structuredClone(entry.value);
     });
   }
 
   async set(key: string, policy: ConsentPolicy): Promise<void> {
     return this.mutex.runExclusive(() => {
-      this.cache.set(key, { value: policy, expiresAt: Date.now() + this.ttlMs });
+      this.cache.set(key, { value: structuredClone(policy), expiresAt: Date.now() + this.ttlMs });
     });
   }
 
@@ -770,26 +784,26 @@ export class ConsentEngine {
         return { ok: true, value: result };
       }
 
-      // Check scopes (and granular fields if any)
-      const grantedScope: string[] = [];
-      const deniedScope: string[] = [];
-      for (const scope of request.requested_scope) {
-        if (policy.scope.includes(scope)) grantedScope.push(scope);
-        else deniedScope.push(scope);
-      }
-      const allowed = deniedScope.length === 0;
+      // Check scopes (and granular fields if any) against the primary policy.
+      let evaluation = this.evaluatePolicyScopes(policy, request);
 
-      // If granular fields are present, also verify requested fields
-      let fieldsGranted: string[] | undefined;
-      let fieldsDenied: string[] | undefined;
-      if (policy.granular_fields && request.requested_fields) {
-        fieldsGranted = request.requested_fields.filter(f => policy.granular_fields?.includes(f));
-        fieldsDenied = request.requested_fields.filter(f => !policy.granular_fields?.includes(f));
-        if (fieldsDenied.length > 0 && allowed) {
-          // If some fields are denied, we still consider the request partially allowed
-          // but we'll report denied fields.
+      // A patient may hold several active policies for the same purpose
+      // (e.g. a broad treatment policy plus a separately granted genetics
+      // consent). Storage returns a single policy per (patient, purpose)
+      // and the cache holds whichever was created last, so authorization
+      // used to depend on cache state. Before denying, deterministically
+      // check the patient's other active policies for one that grants the
+      // full request. Denied granular fields also fail closed (allowed
+      // stays false) instead of reporting a partial grant as allowed.
+      if (!evaluation.allowed) {
+        const alternative = await this.findGrantingPolicy(request, policy.id);
+        if (alternative) {
+          policy = alternative;
+          evaluation = this.evaluatePolicyScopes(policy, request);
         }
       }
+      const { grantedScope, deniedScope, fieldsGranted, fieldsDenied } = evaluation;
+      const allowed = evaluation.allowed;
 
       const result: ConsentVerificationResult = {
         allowed,
@@ -802,7 +816,11 @@ export class ConsentEngine {
         verification_timestamp: new Date().toISOString(),
         expires: policy.expires,
         emergency_override: false,
-        reason: allowed ? 'Consent verified and granted' : 'Some requested scopes not authorized',
+        reason: allowed
+          ? 'Consent verified and granted'
+          : fieldsDenied && fieldsDenied.length > 0
+            ? 'Some requested fields not authorized'
+            : 'Some requested scopes not authorized',
         conditions: Array.isArray(policy.conditions) ? policy.conditions : [],
         // Additional fields for granular data
         ...(fieldsGranted && { fields_granted: fieldsGranted }),
@@ -1176,21 +1194,82 @@ export class ConsentEngine {
   // ==================== Private Helpers ====================
 
   private handleEmergencyAccess(request: ConsentRequest): ConsentVerificationResult {
-    const emergencyScope = this.config.defaultEmergencyScope.filter(scope =>
-      (request.requested_scope as string[]).includes(scope)
-    );
+    // Break-the-glass is scoped: it may only expose the emergency data
+    // classes in defaultEmergencyScope. Anything outside that set is
+    // denied (and reported in denied_scope) even under an emergency
+    // claim — previously `allowed` was unconditionally true with an empty
+    // denied_scope, so callers checking only `allowed` leaked, e.g.,
+    // genetic data on a self-declared emergency.
+    const requested = request.requested_scope as string[];
+    const grantedScope = requested.filter(scope => this.config.defaultEmergencyScope.includes(scope));
+    const deniedScope = requested.filter(scope => !this.config.defaultEmergencyScope.includes(scope));
+    const allowed = deniedScope.length === 0;
     return {
-      allowed: true,
+      allowed,
       patient_id: request.patient_id,
       requested_scope: request.requested_scope,
-      granted_scope: emergencyScope,
-      denied_scope: [],
+      granted_scope: grantedScope,
+      denied_scope: deniedScope,
       purpose: request.purpose,
       consent_policy_id: 'emergency-override',
       verification_timestamp: new Date().toISOString(),
       emergency_override: true,
-      reason: 'Emergency access granted - patient safety override',
+      reason: allowed
+        ? 'Emergency access granted - patient safety override'
+        : 'Emergency override does not cover requested scopes: ' + deniedScope.join(', '),
     };
+  }
+
+  private evaluatePolicyScopes(
+    policy: ConsentPolicy,
+    request: ConsentRequest
+  ): {
+    grantedScope: string[];
+    deniedScope: string[];
+    fieldsGranted?: string[];
+    fieldsDenied?: string[];
+    allowed: boolean;
+  } {
+    const grantedScope: string[] = [];
+    const deniedScope: string[] = [];
+    for (const scope of request.requested_scope) {
+      if (policy.scope.includes(scope)) grantedScope.push(scope);
+      else deniedScope.push(scope);
+    }
+
+    let fieldsGranted: string[] | undefined;
+    let fieldsDenied: string[] | undefined;
+    if (policy.granular_fields && request.requested_fields) {
+      fieldsGranted = request.requested_fields.filter(f => policy.granular_fields?.includes(f));
+      fieldsDenied = request.requested_fields.filter(f => !policy.granular_fields?.includes(f));
+    }
+
+    return {
+      grantedScope,
+      deniedScope,
+      fieldsGranted,
+      fieldsDenied,
+      // Fail closed on partially granted granular fields: a caller that
+      // only checks `allowed` must never receive data beyond the grant.
+      allowed: deniedScope.length === 0 && (!fieldsDenied || fieldsDenied.length === 0),
+    };
+  }
+
+  private async findGrantingPolicy(
+    request: ConsentRequest,
+    excludePolicyId?: string
+  ): Promise<ConsentPolicy | null> {
+    const policies = await this.storage.getPatientPolicies(request.patient_id);
+    for (const candidate of policies) {
+      if (candidate.id && candidate.id === excludePolicyId) continue;
+      if (candidate.purpose !== request.purpose || candidate.status !== 'active') continue;
+      if (candidate.expires && new Date(candidate.expires) < new Date()) continue;
+      if (candidate.conditions && !this.evaluateConditions(candidate.conditions, request)) continue;
+      if (this.evaluatePolicyScopes(candidate, request).allowed) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   private async logConsentVerification(request: ConsentRequest, result: ConsentVerificationResult): Promise<void> {

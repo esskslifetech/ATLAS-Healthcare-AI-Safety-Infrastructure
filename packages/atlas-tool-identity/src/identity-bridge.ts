@@ -1,7 +1,7 @@
 // identity-bridge.ts
 // HIPAA-compliant OAuth2 / SMART on FHIR client with advanced resilience and observability
 
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import axios, { AxiosInstance, AxiosRequestConfig } from 'axios';
 import { z } from 'zod';
 import { Mutex } from 'async-mutex';
@@ -27,6 +27,31 @@ import {
   TOKEN_STATUS,
   GRANT_TYPES,
 } from './types'; // Assume these types are defined (may need extension)
+
+/**
+ * Normalizes and validates an issuer / base URL before it is interpolated
+ * into request URLs (`${issuer}/.well-known/...`, `${issuer}/token`, ...).
+ * Rejects non-http(s) schemes, embedded credentials, and unparseable values
+ * so a hostile or malformed issuer string cannot smuggle credentials into
+ * the URL authority or reach non-HTTP services. Returns null when invalid.
+ */
+export function normalizeIssuerUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return null;
+  }
+  try {
+    const url = new URL(raw.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    if (url.username || url.password) {
+      return null;
+    }
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
 
 // ==================== Configuration ====================
 export interface IdentityBridgeConfig {
@@ -344,9 +369,18 @@ class HealthChecker {
     const providerStatuses = new Map<string, { healthy: boolean; lastCheck: string; error?: string }>();
 
     for (const [name, provider] of this.providers) {
+      const issuerUrl = normalizeIssuerUrl(provider.issuer);
+      if (!issuerUrl) {
+        providerStatuses.set(name, {
+          healthy: false,
+          lastCheck: new Date().toISOString(),
+          error: 'Invalid issuer URL',
+        });
+        continue;
+      }
       try {
         // Check if well-known endpoint is reachable (quick check)
-        await axios.get(`${provider.issuer}/.well-known/smart-configuration`, { timeout: 5000 });
+        await axios.get(`${issuerUrl}/.well-known/smart-configuration`, { timeout: 5000 });
         providerStatuses.set(name, { healthy: true, lastCheck: new Date().toISOString() });
       } catch (err) {
         providerStatuses.set(name, {
@@ -401,19 +435,24 @@ export class InMemoryTokenStore implements TokenStore {
 
   async storeToken(token: StoredToken): Promise<void> {
     return this.mutex.runExclusive(() => {
-      this.tokens.set(token.id, token);
+      // Deep copies in/out: a caller holding the stored reference could
+      // otherwise extend expires_at and resurrect expired tokens.
+      this.tokens.set(token.id, structuredClone(token));
     });
   }
 
   async getToken(tokenId: string): Promise<StoredToken | null> {
-    return this.mutex.runExclusive(() => this.tokens.get(tokenId) ?? null);
+    return this.mutex.runExclusive(() => {
+      const token = this.tokens.get(tokenId);
+      return token ? structuredClone(token) : null;
+    });
   }
 
   async getTokenByPatient(patientId: string, clientId: string): Promise<StoredToken | null> {
     return this.mutex.runExclusive(() => {
       for (const token of this.tokens.values()) {
         if (token.patient === patientId && token.client_id === clientId) {
-          return token;
+          return structuredClone(token);
         }
       }
       return null;
@@ -424,9 +463,9 @@ export class InMemoryTokenStore implements TokenStore {
     return this.mutex.runExclusive(async () => {
       const existing = this.tokens.get(tokenId);
       if (!existing) throw new TokenNotFoundError(tokenId);
-      const updated = { ...existing, ...updates };
+      const updated = { ...existing, ...structuredClone(updates) };
       this.tokens.set(tokenId, updated);
-      return updated;
+      return structuredClone(updated);
     });
   }
 
@@ -454,7 +493,8 @@ export class InMemoryTokenStore implements TokenStore {
     return this.mutex.runExclusive(() => {
       const now = new Date();
       return Array.from(this.tokens.values())
-        .filter(token => token.client_id === clientId && new Date(token.expires_at) > now);
+        .filter(token => token.client_id === clientId && new Date(token.expires_at) > now)
+        .map(token => structuredClone(token));
     });
   }
 }
@@ -505,7 +545,11 @@ export class IdentityBridge {
 
   // ==================== Provider Management ====================
   registerProvider(provider: IdentityProvider): void {
-    this.providers.set(provider.name, provider);
+    // Normalize the issuer once so every later interpolation/match uses the
+    // same canonical form (invalid issuers are kept verbatim and rejected
+    // by getSmartConfig/requestToken instead of being silently fetched).
+    const issuerUrl = normalizeIssuerUrl(provider.issuer);
+    this.providers.set(provider.name, issuerUrl ? { ...provider, issuer: issuerUrl } : provider);
   }
 
   getProvider(name: string): IdentityProvider | undefined {
@@ -518,9 +562,14 @@ export class IdentityBridge {
     const startTime = Date.now();
 
     try {
+      const issuerUrl = normalizeIssuerUrl(issuer);
+      if (!issuerUrl) {
+        throw new IdentityBridgeError('INVALID_ISSUER', `Invalid issuer URL: ${JSON.stringify(issuer)}`);
+      }
+
       // Try cache first
       if (this.smartConfigCache) {
-        const cached = await this.smartConfigCache.get(issuer);
+        const cached = await this.smartConfigCache.get(issuerUrl);
         if (cached) {
           this.recordMetrics('getSmartConfig', Date.now() - startTime, true);
           span.end();
@@ -528,9 +577,9 @@ export class IdentityBridge {
         }
       }
 
-      const result = await this.circuitBreaker.call(`smart-config:${issuer}`, async () => {
+      const result = await this.circuitBreaker.call(`smart-config:${issuerUrl}`, async () => {
         const response = await this.retryWithTimeout(() =>
-          this.httpClient.get(`${issuer}/.well-known/smart-configuration`)
+          this.httpClient.get(`${issuerUrl}/.well-known/smart-configuration`)
         );
         return SmartConfigSchema.parse(response.data);
       });
@@ -538,7 +587,7 @@ export class IdentityBridge {
       if (!result.ok) throw result.error;
 
       if (this.smartConfigCache) {
-        await this.smartConfigCache.set(issuer, result.value);
+        await this.smartConfigCache.set(issuerUrl, result.value);
       }
 
       const duration = Date.now() - startTime;
@@ -557,8 +606,9 @@ export class IdentityBridge {
 
   // ==================== PKCE Helpers ====================
   static generateCodeVerifier(): string {
-    // Generate a random 43-128 character string (RFC 7636)
-    return randomUUID() + randomUUID() + randomUUID(); // Simplistic; use a proper crypto in production
+    // RFC 7636: 43-128 chars from [A-Z,a-z,0-9,-,.,_,~]. 32 random bytes as
+    // base64url yields exactly 43 chars with 256 bits of entropy.
+    return randomBytes(32).toString('base64url');
   }
 
   static async generateCodeChallenge(verifier: string): Promise<string> {
@@ -716,6 +766,10 @@ export class IdentityBridge {
     tokenRequest: TokenRequest,
     provider: IdentityProvider
   ): Promise<StoredToken> {
+    const issuerUrl = normalizeIssuerUrl(issuer);
+    if (!issuerUrl) {
+      throw new IdentityBridgeError('INVALID_ISSUER', `Invalid issuer URL: ${JSON.stringify(issuer)}`);
+    }
     const validatedRequest = TokenRequestSchema.parse(tokenRequest);
 
     const params = new URLSearchParams();
@@ -725,9 +779,9 @@ export class IdentityBridge {
       }
     });
 
-    const result = await this.circuitBreaker.call(`token:${issuer}`, async () => {
+    const result = await this.circuitBreaker.call(`token:${issuerUrl}`, async () => {
       const response = await this.retryWithTimeout(() =>
-        this.httpClient.post(`${issuer}/token`, params.toString(), {
+        this.httpClient.post(`${issuerUrl}/token`, params.toString(), {
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         })
       );
@@ -749,7 +803,7 @@ export class IdentityBridge {
       scope: oauthToken.scope,
       patient: oauthToken.patient,
       encounter: oauthToken.encounter,
-      issuer,
+      issuer: issuerUrl,
       client_id: provider.clientId,
       created_at: new Date().toISOString(),
       metadata: {

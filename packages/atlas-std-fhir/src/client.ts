@@ -16,7 +16,16 @@ type anyCapabilityStatement = any;
 
 // ==================== Configuration ====================
 export const FhirConfigSchema = z.object({
-  baseUrl: z.string().url(),
+  baseUrl: z
+    .string()
+    .url()
+    .refine((value) => {
+      try {
+        return ['http:', 'https:'].includes(new URL(value).protocol);
+      } catch {
+        return false;
+      }
+    }, 'baseUrl must use http or https'),
   auth: z.object({
     token: z.string().optional(),
     clientId: z.string().optional(),
@@ -26,7 +35,42 @@ export const FhirConfigSchema = z.object({
   timeout: z.number().default(30_000),
 });
 
+/**
+ * FHIR resource names are PascalCase words (Patient, MedicationRequest, ...).
+ * Anything else — path separators, traversal segments, query markers —
+ * must never reach the request URL. Previously `read('Patient',
+ * '../../metadata')` escaped the configured base URL entirely.
+ */
+const FHIR_RESOURCE_TYPE_PATTERN = /^[A-Z][A-Za-z0-9]{0,63}$/;
+/** FHIR logical ids: [A-Za-z0-9-.]{1,64} (no slashes, no percent-encoding). */
+const FHIR_ID_PATTERN = /^[A-Za-z0-9.\-]{1,64}$/;
+
+function assertValidResourceType(resourceType: unknown): string {
+  if (typeof resourceType !== 'string' || !FHIR_RESOURCE_TYPE_PATTERN.test(resourceType)) {
+    throw new FhirClientError(
+      'INVALID_RESOURCE_TYPE',
+      `Invalid FHIR resource type: ${JSON.stringify(resourceType)}`,
+    );
+  }
+  return resourceType;
+}
+
+function assertValidResourceId(id: unknown): string {
+  if (
+    typeof id !== 'string' ||
+    !FHIR_ID_PATTERN.test(id) ||
+    id === '.' ||
+    id === '..' ||
+    /^\.+$/.test(id)
+  ) {
+    throw new FhirClientError('INVALID_RESOURCE_ID', `Invalid FHIR resource id: ${JSON.stringify(id)}`);
+  }
+  return id;
+}
+
 export type FhirConfig = z.infer<typeof FhirConfigSchema>;
+/** Caller-facing config: schema defaults (e.g. timeout) may be omitted. */
+export type FhirConfigInput = z.input<typeof FhirConfigSchema>;
 
 export interface ClientRetryConfig {
   maxAttempts: number;
@@ -368,12 +412,16 @@ export class AtlasFhirClient {
   private observability: ClientObservabilityConfig;
 
   constructor(
-    config: FhirConfig,
+    config: FhirConfigInput,
     retryConfig: Partial<ClientRetryConfig> = {},
     circuitBreakerConfig: Partial<ClientCircuitBreakerConfig> = {},
     observability: Partial<ClientObservabilityConfig> = {}
   ) {
-    this.config = FhirConfigSchema.parse(config);
+    const parsedConfig = FhirConfigSchema.parse(config);
+    if (parsedConfig.baseUrl.endsWith('/')) {
+      parsedConfig.baseUrl = parsedConfig.baseUrl.replace(/\/+$/, '');
+    }
+    this.config = parsedConfig;
     this.observability = { ...DEFAULT_OBSERVABILITY, ...observability };
     const retryFull = { ...DEFAULT_RETRY, ...retryConfig };
     const cbFull = { ...DEFAULT_CIRCUIT_BREAKER, ...circuitBreakerConfig };
@@ -473,9 +521,11 @@ export class AtlasFhirClient {
 
   // ==================== Public CRUD Operations (with circuit breaker) ====================
   async read(resourceType: string, id: string): Promise<anyResource> {
+    const type = assertValidResourceType(resourceType);
+    const resourceId = assertValidResourceId(id);
     const result = await this.circuitBreaker.call('fhir-server', async () => {
       const config: CustomAxiosRequestConfig = {
-        url: `/${resourceType}/${id}`,
+        url: `/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
         method: 'GET',
         __startTime: Date.now(),
       };
@@ -487,9 +537,10 @@ export class AtlasFhirClient {
   }
 
   async create(resource: anyResource): Promise<anyResource> {
+    const type = assertValidResourceType(resource?.resourceType);
     const result = await this.circuitBreaker.call('fhir-server', async () => {
       const config: CustomAxiosRequestConfig = {
-        url: `/${resource.resourceType}`,
+        url: `/${encodeURIComponent(type)}`,
         method: 'POST',
         data: resource,
         __startTime: Date.now(),
@@ -503,9 +554,11 @@ export class AtlasFhirClient {
 
   async update(resource: anyResource): Promise<anyResource> {
     if (!resource.id) throw new FhirClientError('MISSING_ID', 'Resource ID required for update');
+    const type = assertValidResourceType(resource.resourceType);
+    const resourceId = assertValidResourceId(resource.id);
     const result = await this.circuitBreaker.call('fhir-server', async () => {
       const config: CustomAxiosRequestConfig = {
-        url: `/${resource.resourceType}/${resource.id}`,
+        url: `/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
         method: 'PUT',
         data: resource,
         __startTime: Date.now(),
@@ -518,9 +571,11 @@ export class AtlasFhirClient {
   }
 
   async delete(resourceType: string, id: string): Promise<void> {
+    const type = assertValidResourceType(resourceType);
+    const resourceId = assertValidResourceId(id);
     const result = await this.circuitBreaker.call('fhir-server', async () => {
       const config: CustomAxiosRequestConfig = {
-        url: `/${resourceType}/${id}`,
+        url: `/${encodeURIComponent(type)}/${encodeURIComponent(resourceId)}`,
         method: 'DELETE',
         __startTime: Date.now(),
       };
@@ -530,6 +585,7 @@ export class AtlasFhirClient {
   }
 
   async search(resourceType: string, params: Record<string, any>): Promise<anyBundle> {
+    const type = assertValidResourceType(resourceType);
     const searchParams = new URLSearchParams();
     Object.entries(params).forEach(([key, value]) => {
       if (Array.isArray(value)) {
@@ -540,7 +596,7 @@ export class AtlasFhirClient {
     });
     const result = await this.circuitBreaker.call('fhir-server', async () => {
       const config: CustomAxiosRequestConfig = {
-        url: `/${resourceType}?${searchParams.toString()}`,
+        url: `/${encodeURIComponent(type)}?${searchParams.toString()}`,
         method: 'GET',
         __startTime: Date.now(),
       };

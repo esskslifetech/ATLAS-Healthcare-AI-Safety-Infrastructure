@@ -109,7 +109,8 @@ export class AITriageAgent {
       }
 
       const parsed = JSON.parse(content);
-      return TriageOutputSchema.parse(parsed);
+      const llmResult = TriageOutputSchema.parse(parsed);
+      return this.applyUrgencyFloor(llmResult, input);
     } catch (error) {
       console.error(
         'AI Triage Error (falling back to rule-based triage):',
@@ -197,16 +198,54 @@ URGENCY DEFINITIONS:
 Consider red flags like: chest pain, difficulty breathing, neurological symptoms, severe bleeding, etc.>`;
   }
 
+  /**
+   * Safety floor: the deterministic engine is the minimum acuity. If it
+   * says EMERGENT/URGENT and the LLM disagrees downward, the higher
+   * acuity wins — an LLM must never under-triage below the rule floor.
+   */
+  private applyUrgencyFloor(llmResult: TriageOutput, input: TriageInput): TriageOutput {
+    const floor = this.fallbackTriage(input);
+    const rank: Record<TriageOutput['urgency'], number> = { ROUTINE: 0, URGENT: 1, EMERGENT: 2 };
+    if (rank[floor.urgency] <= rank[llmResult.urgency]) {
+      return llmResult;
+    }
+    return {
+      ...llmResult,
+      urgency: floor.urgency,
+      suggestedPathway: floor.suggestedPathway,
+      requiresImmediateAttention: floor.requiresImmediateAttention,
+      redFlags: [...new Set([...llmResult.redFlags, ...floor.redFlags])],
+      reasoning: `${llmResult.reasoning} (Escalated to ${floor.urgency} by the rule-based safety floor: ${floor.reasoning})`,
+    };
+  }
+
+  private affirmedSymptoms(input: TriageInput): string[] {
+    // Explicitly negated symptoms ("no chest pain") must not trigger rules.
+    return input.symptoms.filter(s => !/^\s*(no|not|denies|without)\b/i.test(s));
+  }
+
   private fallbackTriage(input: TriageInput): TriageOutput {
-    // Simple rule-based fallback
-    const emergencySymptoms = ['chest pain', 'shortness of breath', 'difficulty breathing', 'severe headache', 'neurological', 'bleeding'];
+    // Simple rule-based fallback. Phrase coverage is a safety floor (this
+    // engine also bounds LLM output via applyUrgencyFloor), so keep the
+    // life-threat list broad and stem-based.
+    const emergencySymptoms = [
+      'chest pain', 'chest pressure', 'heart attack',
+      'shortness of breath', 'difficulty breathing', 'breathing difficulty',
+      'cannot breathe', 'dyspnea', 'dyspnoea',
+      'severe headache', 'neurological', 'bleeding',
+      'seizure', 'unconscious', 'unresponsive', 'loss of consciousness',
+      'suicidal', 'self-harm', 'overdose', 'anaphylaxis',
+      'vomiting blood', 'coughing blood', 'stroke', 'face droop',
+      'paralysis', 'vision loss', 'throat swelling', 'tongue swelling',
+    ];
     const urgentSymptoms = ['fever', 'pain', 'injury', 'infection'];
-    
-    const hasEmergency = input.symptoms.some(s => 
+    const affirmed = this.affirmedSymptoms(input);
+
+    const hasEmergency = affirmed.some(s =>
       emergencySymptoms.some(e => s.toLowerCase().includes(e))
     );
-    
-    const hasUrgent = input.symptoms.some(s => 
+
+    const hasUrgent = affirmed.some(s =>
       urgentSymptoms.some(u => s.toLowerCase().includes(u))
     );
 

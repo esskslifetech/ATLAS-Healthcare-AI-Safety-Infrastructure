@@ -58,7 +58,7 @@ export const AuditEventSchema = z.object({
   event_id: z.string(), // Add event_id for compatibility
   purpose: z.string().optional(), // Add purpose field
   consent_ref: z.string().optional(), // Add consent_ref field
-  metadata: z.record(z.any()).optional(), // Add metadata field
+  metadata: z.record(z.string(), z.any()).optional(), // Add metadata field
 });
 
 export const AuditQuerySchema = z.object({
@@ -80,13 +80,13 @@ export const AuditQuerySchema = z.object({
 
 export const AuditStatisticsSchema = z.object({
   total_events: z.number(),
-  events_by_type: z.record(z.number()),
-  events_by_action: z.record(z.number()),
-  events_by_actor: z.record(z.number()),
-  events_by_actor_type: z.record(z.number()).optional(), // Add events_by_actor_type
-  events_by_resource_type: z.record(z.number()).optional(), // Add events_by_resource_type
-  events_by_result: z.record(z.number()).optional(), // Add events_by_result
-  events_by_hour: z.record(z.number()).optional(), // Add events_by_hour
+  events_by_type: z.record(z.string(), z.number()),
+  events_by_action: z.record(z.string(), z.number()),
+  events_by_actor: z.record(z.string(), z.number()),
+  events_by_actor_type: z.record(z.string(), z.number()).optional(), // Add events_by_actor_type
+  events_by_resource_type: z.record(z.string(), z.number()).optional(), // Add events_by_resource_type
+  events_by_result: z.record(z.string(), z.number()).optional(), // Add events_by_result
+  events_by_hour: z.record(z.string(), z.number()).optional(), // Add events_by_hour
   unique_actors: z.number().optional(), // Add unique_actors field
   date_range: z.object({
     start: z.string(),

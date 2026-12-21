@@ -90,7 +90,7 @@ export const A2AMessageSchema = z.object({
   protocolVersion: z.string().default('1.0'),
   sessionId: z.string(),
   patientId: z.string(),
-  payload: z.record(z.any()),
+  payload: z.record(z.string(), z.any()),
   signature: z.string().optional(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
   requiresResponse: z.boolean().default(false),
@@ -104,7 +104,7 @@ export const HandoffSchema = z.object({
   handoffType: z.enum(['CARE_COORDINATION', 'ESCALATION', 'REFERRAL', 'INFO_SHARING']),
   patientId: z.string(),
   sessionId: z.string(),
-  context: z.record(z.any()),
+  context: z.record(z.string(), z.any()),
   urgency: z.enum(['ROUTINE', 'URGENT', 'EMERGENT']),
   requiredCapabilities: z.array(z.string()).optional(),
   timeline: z.object({
@@ -739,6 +739,11 @@ export class A2AProtocolManager {
     try {
       const handoff = await this.mutex.runExclusive(() => this.activeHandoffs.get(handoffId));
       if (!handoff) return { ok: false, error: new HandoffNotFoundError(handoffId) };
+      // Mirror accept/complete authorization: only the receiving agent may
+      // fail the handoff. Previously any caller could kill any handoff.
+      if (handoff.toAgent !== failingAgent) {
+        return { ok: false, error: new UnauthorizedHandoffError(failingAgent, handoffId) };
+      }
 
       handoff.status = 'FAILED';
       handoff.timeline.failed = new Date().toISOString();
