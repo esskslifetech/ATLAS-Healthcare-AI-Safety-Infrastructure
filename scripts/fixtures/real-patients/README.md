@@ -46,10 +46,12 @@ Total: **1,324 real patients** (plus the 2 HAPI/NHANES patients in `../hapi-nhan
   anion gap). Research-only measurements keep local code systems
   (`http://atlas.local/CodeSystem/...`) with the original field names as codes.
 - **Known mapping caveats surfaced by validation**: Cleveland `thalach` is
-  *maximum exercise* heart rate, not resting HR (flagged via Observation.note);
-  Cleveland BP is systolic-only (no diastolic exists in the source), so no
-  assembled BP reading can form; diabetes progression target is a 1-year
-  outcome and is not emitted as a baseline resource.
+  *maximum exercise* heart rate, not resting HR — deliberately locally coded
+  (`max-heart-rate-exercise`, plus an Observation.note) instead of LOINC 8867-4
+  so it cannot masquerade as a resting heart rate; Cleveland BP is systolic-only
+  (no diastolic exists in the source) — the coordinator now assembles partial
+  BP readings and alerts on either component; diabetes progression target is a
+  1-year outcome and is not emitted as a baseline resource.
 - **MIMIC dates** are de-identification shifted into the 2150s; conversion
   re-anchors by −133 years (intervals unchanged) so ages are interpretable.
   Prescriptions carry no status in MIMIC; modelled as `active` orders
@@ -63,26 +65,30 @@ with zero errors in ~4s local (~330 patients/s). Per-patient condition/
 medication/lab counts match the raw files exactly; Cleveland ages faithful;
 missing birthDates (569 breast patients) degrade to age=null.
 
-Empirical limitations surfaced by real data (documented, not yet fixed):
+Fixed after first run (regression tests in Jest + harness checks below):
 
-1. **Systolic-only blood pressure forms no reading.** Cleveland records resting
-   systolic without diastolic; the coordinator requires the pair, so 98 patients
-   with systolic ≥140 mmHg produced **zero** hypertension alerts.
-2. **No BMI / mean-arterial-pressure vitals.** 99 diabetes patients have BMI ≥30
-   and all 442 have MAP observations, but neither maps into coordinator `Vitals`,
-   so no related alerts exist. The only alert code fired across all cohorts was
-   `tachycardia` (295×, all Cleveland *exercise-max* heart rates — a mapping
-   caveat flagged in the Observation note; thalach is not a resting HR).
-3. **Silent ischemia dominates real cardiology cohorts.** 105 of 139
+1. **Systolic-only blood pressure now alerts.** Partial BP readings (either
+   component) assemble and alert: all 98 Cleveland patients with systolic ≥140
+   now produce hypertension/hypertensive-crisis alerts (≥180 = crisis).
+2. **BMI and MAP are now vitals.** LOINC 39156-5 / 8478-3 extraction added:
+   obesity (BMI ≥30, warning), underweight (<18.5, warning), low MAP (<65,
+   critical). All 99 obese diabetes patients alert. Cleveland `thalach`
+   (exercise-max HR) is locally coded, eliminating 295 false tachycardia alerts.
+3. **Vitals floors in API + AI-core triage.** Abnormal vitals (HR, BP, SpO2,
+   temperature, respiratory rate) now escalate urgency in all three engines —
+   e.g. "mild cough" with HR 145 → URGENT everywhere (package agent already did).
+4. **`calculateAge` negative ages** for future birthDates → null (fixed earlier).
+
+Remaining inherent limitation (documented, not fixable by symptom triage):
+
+5. **Silent ischemia dominates real cardiology cohorts.** 105 of 139
    angiography-positive Cleveland patients (76%) report *no* chest pain
    (cp=4). Symptom triage correctly stays low for them (negation respected:
    pkg/ai ROUTINE, api SEMI_URGENT) — asymptomatic disease is inherently
    invisible to symptom-based triage and needs screening/risk scoring instead.
    Conversely "non-anginal chest pain" (cp=3, disease-negative) escalates to
-   EMERGENT in all engines via substring matching — safe-side over-triage.
-4. **`calculateAge` returned negative ages for future birthDates** (MIMIC-style
-   shifted dates). Fixed: future birthDate → age null (regression tests in
-   `sharp-fhir-integration.security.test.ts`).
+   EMERGENT in all engines via substring matching — safe-side over-triage,
+   deliberately retained (capping it would risk under-triage).
 
 ## Reproduce
 

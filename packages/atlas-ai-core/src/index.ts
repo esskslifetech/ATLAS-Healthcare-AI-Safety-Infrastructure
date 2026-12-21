@@ -225,6 +225,59 @@ Consider red flags like: chest pain, difficulty breathing, neurological symptoms
   }
 
   private fallbackTriage(input: TriageInput): TriageOutput {
+    const base = this.fallbackTriageBySymptoms(input);
+    const floor = this.vitalsUrgencyFloor(input.patientContext?.vitals);
+    if (!floor) return base;
+    const rank: Record<TriageOutput['urgency'], number> = { ROUTINE: 0, URGENT: 1, EMERGENT: 2 };
+    if (rank[floor.urgency] <= rank[base.urgency]) return base;
+    return {
+      ...base,
+      urgency: floor.urgency,
+      suggestedPathway: floor.urgency === 'EMERGENT' ? 'ED' : 'URGENT_CARE',
+      requiresImmediateAttention: floor.urgency === 'EMERGENT',
+      redFlags: [...new Set([...base.redFlags, ...floor.redFlags])],
+      reasoning: `${base.reasoning} (Escalated to ${floor.urgency} by the vital-signs safety floor: ${floor.redFlags.join(', ')})`,
+    };
+  }
+
+  // Vitals-based urgency floor, mirroring the package triage agent thresholds.
+  private vitalsUrgencyFloor(
+    vitals: NonNullable<NonNullable<TriageInput['patientContext']>['vitals']> | undefined,
+  ): { urgency: TriageOutput['urgency']; redFlags: string[] } | undefined {
+    if (!vitals) return undefined;
+    const rank: Record<TriageOutput['urgency'], number> = { ROUTINE: 0, URGENT: 1, EMERGENT: 2 };
+    const flags: string[] = [];
+    let urgency: TriageOutput['urgency'] | undefined;
+    const raise = (level: TriageOutput['urgency'], flag: string): void => {
+      flags.push(flag);
+      if (!urgency || rank[level] > rank[urgency]) urgency = level;
+    };
+    if (vitals.oxygenSaturation != null) {
+      if (vitals.oxygenSaturation < 90) raise('EMERGENT', 'critically low oxygen saturation');
+      else if (vitals.oxygenSaturation <= 92) raise('URGENT', 'low oxygen saturation');
+    }
+    if (vitals.heartRate != null) {
+      if (vitals.heartRate < 40) raise('EMERGENT', 'critically low heart rate');
+      else if (vitals.heartRate > 120) raise('URGENT', 'elevated heart rate');
+    }
+    if (vitals.bloodPressure?.systolic != null) {
+      if (vitals.bloodPressure.systolic < 90) raise('EMERGENT', 'critically low systolic blood pressure');
+      else if (vitals.bloodPressure.systolic >= 180) raise('URGENT', 'critically elevated systolic blood pressure');
+    }
+    if (vitals.bloodPressure?.diastolic != null && vitals.bloodPressure.diastolic >= 120) {
+      raise('URGENT', 'critically elevated diastolic blood pressure');
+    }
+    if (vitals.temperature != null) {
+      if (vitals.temperature < 35) raise('EMERGENT', 'critically low body temperature');
+      else if (vitals.temperature > 39.5) raise('URGENT', 'high fever');
+    }
+    if (vitals.respiratoryRate != null && (vitals.respiratoryRate < 8 || vitals.respiratoryRate > 30)) {
+      raise('URGENT', 'abnormal respiratory rate');
+    }
+    return urgency ? { urgency, redFlags: flags } : undefined;
+  }
+
+  private fallbackTriageBySymptoms(input: TriageInput): TriageOutput {
     // Simple rule-based fallback. Phrase coverage is a safety floor (this
     // engine also bounds LLM output via applyUrgencyFloor), so keep the
     // life-threat list broad and stem-based.

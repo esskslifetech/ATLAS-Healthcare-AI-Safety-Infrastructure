@@ -163,4 +163,35 @@ describe('ATLAS API security regressions', () => {
       await close();
     }
   });
+
+  it('REGRESSION: abnormal vitals escalate a mild presentation (vitals floor)', async () => {
+    const { baseUrl, close } = await startTestServer({});
+    try {
+      const hr = await postJson(baseUrl, '/triage/preview', {
+        symptoms: ['mild cough'],
+        patientContext: { age: 50, vitals: { hr: 145 } },
+      });
+      expect(((await hr.json()) as any).triage.urgency).toBe('URGENT');
+
+      const bp = await postJson(baseUrl, '/triage/preview', {
+        symptoms: ['mild cough'],
+        patientContext: { age: 50, vitals: { bp: '185/120' } },
+      });
+      expect(((await bp.json()) as any).triage.urgency).toBe('URGENT');
+
+      const spo2 = await postJson(baseUrl, '/triage/preview', {
+        symptoms: ['mild cough'],
+        patientContext: { age: 50, vitals: { oxygenSaturation: 88 } },
+      });
+      expect(((await spo2.json()) as any).triage.urgency).toBe('EMERGENT');
+
+      const control = await postJson(baseUrl, '/triage/preview', {
+        symptoms: ['mild cough'],
+        patientContext: { age: 50, vitals: { hr: 72, bp: '118/76' } },
+      });
+      expect(((await control.json()) as any).triage.urgency).toBe('ROUTINE');
+    } finally {
+      await close();
+    }
+  });
 });

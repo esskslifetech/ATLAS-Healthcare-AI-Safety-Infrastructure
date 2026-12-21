@@ -500,6 +500,60 @@ class SymptomMatcher {
 
 export class TriageEngine {
   assess(symptoms: readonly string[], patientContext?: PatientContext): TriageAssessment {
+    const base = this.assessBySymptoms(symptoms, patientContext);
+    const floor = this.vitalsUrgencyFloor(patientContext?.vitals);
+    if (!floor) return base;
+    const rank: Record<Urgency, number> = { ROUTINE: 0, SEMI_URGENT: 1, URGENT: 2, EMERGENT: 3 };
+    if (rank[floor.urgency] <= rank[base.urgency]) return base;
+    return {
+      ...base,
+      urgency: floor.urgency,
+      pathway: floor.urgency === 'EMERGENT' ? 'ED' : 'URGENT_CARE',
+      matchedRule: 'vitals_floor',
+      redFlags: uniqueStrings([...base.redFlags, ...floor.redFlags]),
+      reasoning: `${base.reasoning} Escalated to ${floor.urgency} by the vital-signs safety floor (${floor.redFlags.join(', ')}).`,
+      suggestedFollowUpMinutes: FOLLOW_UP_MINUTES_BY_URGENCY[floor.urgency],
+    };
+  }
+
+  // Vitals-based urgency floor, mirroring the package triage agent thresholds.
+  // Symptoms alone under-triage patients whose danger shows in vitals
+  // (e.g. "mild cough" with HR 145); abnormal vitals must escalate regardless.
+  private vitalsUrgencyFloor(
+    vitals?: VitalSigns,
+  ): { urgency: Urgency; redFlags: string[] } | undefined {
+    if (!vitals) return undefined;
+    const rank: Record<Urgency, number> = { ROUTINE: 0, SEMI_URGENT: 1, URGENT: 2, EMERGENT: 3 };
+    const flags: string[] = [];
+    let urgency: Urgency | undefined;
+    const raise = (level: Urgency, flag: string): void => {
+      flags.push(flag);
+      if (!urgency || rank[level] > rank[urgency]) urgency = level;
+    };
+    if (vitals.oxygenSaturation != null) {
+      if (vitals.oxygenSaturation < 90) raise('EMERGENT', 'critically low oxygen saturation');
+      else if (vitals.oxygenSaturation <= 92) raise('URGENT', 'low oxygen saturation');
+    }
+    if (vitals.hr != null) {
+      if (vitals.hr < 40) raise('EMERGENT', 'critically low heart rate');
+      else if (vitals.hr > 120) raise('URGENT', 'elevated heart rate');
+    }
+    if (vitals.bp != null) {
+      const [sysRaw, diaRaw] = vitals.bp.split('/');
+      const sys = Number.parseFloat(sysRaw ?? '');
+      const dia = diaRaw != null ? Number.parseFloat(diaRaw) : Number.NaN;
+      if (Number.isFinite(sys) && sys < 90) raise('EMERGENT', 'critically low systolic blood pressure');
+      else if (Number.isFinite(sys) && sys >= 180) raise('URGENT', 'critically elevated systolic blood pressure');
+      if (Number.isFinite(dia) && dia >= 120) raise('URGENT', 'critically elevated diastolic blood pressure');
+    }
+    if (vitals.tempC != null) {
+      if (vitals.tempC < 35) raise('EMERGENT', 'critically low body temperature');
+      else if (vitals.tempC > 39.5) raise('URGENT', 'high fever');
+    }
+    return urgency ? { urgency, redFlags: flags } : undefined;
+  }
+
+  assessBySymptoms(symptoms: readonly string[], patientContext?: PatientContext): TriageAssessment {
     const normalizedSymptoms = normalizeSymptoms(symptoms);
 
     if (normalizedSymptoms.length === 0) {

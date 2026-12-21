@@ -165,6 +165,8 @@ export interface Vitals {
   readonly temperature?: VitalReading;
   readonly oxygenSaturation?: VitalReading;
   readonly respiratoryRate?: VitalReading;
+  readonly bmi?: VitalReading;
+  readonly meanArterialPressure?: VitalReading;
 }
 
 export interface VitalReading {
@@ -174,8 +176,11 @@ export interface VitalReading {
 }
 
 export interface BloodPressureReading {
-  readonly systolic: number;
-  readonly diastolic: number;
+  // Either component may be absent: real-world sources often record only
+  // systolic (e.g. resting systolic in exercise-testing cohorts) or only
+  // diastolic. A partial reading must still alert, not vanish.
+  readonly systolic?: number;
+  readonly diastolic?: number;
   readonly unit: string;
 }
 
@@ -206,7 +211,10 @@ export interface ClinicalAlert {
     | 'fever'
     | 'hypoxia'
     | 'tachypnea'
-    | 'bradypnea';
+    | 'bradypnea'
+    | 'obesity'
+    | 'underweight'
+    | 'low_map';
   readonly severity: 'info' | 'warning' | 'critical';
   readonly message: string;
   readonly observedAt?: Date;
@@ -1615,12 +1623,12 @@ export class SHARPFhirIntegration {
         const systolic = findObservationComponentQuantity(observation, '8480-6');
         const diastolic = findObservationComponentQuantity(observation, '8462-4');
 
-        if (systolic && diastolic) {
+        if (systolic || diastolic) {
           Object.assign(vitals, {
             bloodPressure: {
-              systolic: systolic.value,
-              diastolic: diastolic.value,
-              unit: systolic.unit,
+              ...(systolic ? { systolic: systolic.value } : {}),
+              ...(diastolic ? { diastolic: diastolic.value } : {}),
+              unit: (systolic ?? diastolic)?.unit ?? '',
             },
           });
         }
@@ -1655,14 +1663,22 @@ export class SHARPFhirIntegration {
       if (!vitals.respiratoryRate && codes.has('9279-1')) {
         Object.assign(vitals, { respiratoryRate: reading });
       }
+
+      if (!vitals.bmi && codes.has('39156-5')) {
+        Object.assign(vitals, { bmi: reading });
+      }
+
+      if (!vitals.meanArterialPressure && codes.has('8478-3')) {
+        Object.assign(vitals, { meanArterialPressure: reading });
+      }
     }
 
-    if (!vitals.bloodPressure && standaloneSystolic && standaloneDiastolic) {
+    if (!vitals.bloodPressure && (standaloneSystolic || standaloneDiastolic)) {
       Object.assign(vitals, {
         bloodPressure: {
-          systolic: standaloneSystolic.value,
-          diastolic: standaloneDiastolic.value,
-          unit: standaloneSystolic.unit || standaloneDiastolic.unit,
+          ...(standaloneSystolic ? { systolic: standaloneSystolic.value } : {}),
+          ...(standaloneDiastolic ? { diastolic: standaloneDiastolic.value } : {}),
+          unit: standaloneSystolic?.unit || standaloneDiastolic?.unit || '',
         },
       });
     }
@@ -1743,20 +1759,59 @@ export class SHARPFhirIntegration {
 
     if (vitals.bloodPressure) {
       const { systolic, diastolic, unit } = vitals.bloodPressure;
+      const bpText =
+        systolic !== undefined && diastolic !== undefined
+          ? `${systolic}/${diastolic} ${unit}`
+          : systolic !== undefined
+            ? `${systolic} ${unit} systolic`
+            : `${diastolic} ${unit} diastolic`;
 
-      if (systolic >= 180 || diastolic >= 120) {
+      if ((systolic !== undefined && systolic >= 180) || (diastolic !== undefined && diastolic >= 120)) {
         alerts.push({
           code: 'hypertensive_crisis',
           severity: 'critical',
-          message: `Blood pressure is critically elevated at ${systolic}/${diastolic} ${unit}.`,
+          message: `Blood pressure is critically elevated at ${bpText}.`,
         });
-      } else if (systolic >= 140 || diastolic >= 90) {
+      } else if ((systolic !== undefined && systolic >= 140) || (diastolic !== undefined && diastolic >= 90)) {
         alerts.push({
           code: 'hypertension',
           severity: 'warning',
-          message: `Blood pressure is elevated at ${systolic}/${diastolic} ${unit}.`,
+          message: `Blood pressure is elevated at ${bpText}.`,
         });
       }
+    }
+
+    if (vitals.bmi) {
+      if (vitals.bmi.value >= 30) {
+        alerts.push({
+          code: 'obesity',
+          severity: 'warning',
+          message: `Body mass index is in the obese range at ${vitals.bmi.value} ${vitals.bmi.unit}.`,
+          observedAt: vitals.bmi.timestamp,
+          value: vitals.bmi.value,
+          unit: vitals.bmi.unit,
+        });
+      } else if (vitals.bmi.value < 18.5) {
+        alerts.push({
+          code: 'underweight',
+          severity: 'warning',
+          message: `Body mass index is low at ${vitals.bmi.value} ${vitals.bmi.unit}.`,
+          observedAt: vitals.bmi.timestamp,
+          value: vitals.bmi.value,
+          unit: vitals.bmi.unit,
+        });
+      }
+    }
+
+    if (vitals.meanArterialPressure && vitals.meanArterialPressure.value < 65) {
+      alerts.push({
+        code: 'low_map',
+        severity: 'critical',
+        message: `Mean arterial pressure is critically low at ${vitals.meanArterialPressure.value} ${vitals.meanArterialPressure.unit}.`,
+        observedAt: vitals.meanArterialPressure.timestamp,
+        value: vitals.meanArterialPressure.value,
+        unit: vitals.meanArterialPressure.unit,
+      });
     }
 
     if (vitals.temperature) {

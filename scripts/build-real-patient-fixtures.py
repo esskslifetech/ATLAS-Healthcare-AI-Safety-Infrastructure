@@ -141,7 +141,7 @@ def build_cleveland():
                                 t(), value_quantity=qty(chol, "mg/dL")))
         observations.append(obs(f"{pid}-fbs", pid, {"system": LOINC, "code": "2345-7", "display": "Glucose [Mass/volume] in Serum or Plasma"},
                                 t(), text="Fasting blood sugar > 120 mg/dL", value_boolean=float(fbs) == 1))
-        observations.append(obs(f"{pid}-thalach", pid, {"system": LOINC, "code": "8867-4", "display": "Heart rate"},
+        observations.append(obs(f"{pid}-thalach", pid, {"system": LOCAL_CLEV, "code": "max-heart-rate-exercise", "display": "Maximum heart rate achieved (exercise test)"},
                                 t(), value_quantity=qty(thalach, "/min"),
                                 note="Maximum heart rate achieved during exercise testing (not a resting measurement)"))
         observations.append(obs(f"{pid}-trestbps", pid, {"system": LOINC, "code": "8480-6", "display": "Systolic blood pressure"},

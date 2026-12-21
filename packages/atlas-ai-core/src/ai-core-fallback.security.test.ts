@@ -34,4 +34,15 @@ describe('atlas-ai-core fallback safety regressions', () => {
     const result = await analyze(['mild cough']);
     expect(result.urgency).toBe('ROUTINE');
   });
+
+  it('REGRESSION: abnormal vitals escalate a mild presentation (vitals floor)', async () => {
+    const withVitals = (vitals: Record<string, unknown>) =>
+      agent.analyzeSymptoms({ symptoms: ['mild cough'], patientContext: { age: 50, vitals } } as any);
+
+    expect((await withVitals({ heartRate: 145 })).urgency).toBe('URGENT');
+    expect((await withVitals({ heartRate: 35 })).urgency).toBe('EMERGENT');
+    expect((await withVitals({ bloodPressure: { systolic: 190, diastolic: 110 } })).urgency).toBe('URGENT');
+    expect((await withVitals({ oxygenSaturation: 88 })).urgency).toBe('EMERGENT');
+    expect((await withVitals({ heartRate: 72, bloodPressure: { systolic: 118, diastolic: 76 } })).urgency).toBe('ROUTINE');
+  });
 });

@@ -143,6 +143,7 @@ const clevRows = readText(join(rawDir, 'cleveland', 'processed.cleveland.data'))
 const clevNum = (r, i) => (r[i] === '?' ? null : Number(r[i]));
 const clevDisease = clevRows.map((r) => clevNum(r, 13) > 0);
 const clevSystolicHigh = clevRows.filter((r) => clevNum(r, 3) >= 140).length;
+const clevSystolicCrisis = clevRows.filter((r) => clevNum(r, 3) >= 180).length;
 const clevStrata = {};
 clevRows.forEach((r, i) => {
   const key = `cp${Number(r[2])}${clevDisease[i] ? '+disease' : '-healthy'}`;
@@ -239,6 +240,7 @@ async function batchAll(pids, label) {
 
 // --- Cleveland (303) ---
 let clevBpAlerts = 0;
+let clevCrisis = 0;
 let clevTachyAlerts = 0;
 let clevCondMismatch = 0;
 let clevAgeMismatch = 0;
@@ -248,6 +250,7 @@ for (let i = 0; i < clevRows.length; i += 1) {
   const s = clevSummaries.get(pid);
   if (!s) continue;
   if (s.alerts.some((a) => a.code === 'hypertension' || a.code === 'hypertensive_crisis')) clevBpAlerts += 1;
+  if (s.alerts.some((a) => a.code === 'hypertensive_crisis')) clevCrisis += 1;
   if (s.alerts.some((a) => a.code === 'tachycardia')) clevTachyAlerts += 1;
   const recordedAge = Number(clevRows[i][0]);
   if (!(s.patient.age >= recordedAge && s.patient.age <= recordedAge + 1)) clevAgeMismatch += 1;
@@ -259,11 +262,11 @@ for (let i = 0; i < clevRows.length; i += 1) {
 check('Cleveland coordinator: disease condition present iff angiography-positive (303/303)',
   clevCondMismatch === 0, `mismatches=${clevCondMismatch}`);
 check('Cleveland coordinator: ages faithful to recorded age', clevAgeMismatch === 0, `mismatches=${clevAgeMismatch}`);
-check(`LIMITATION (documented): systolic-only BP forms no BP reading → 0 hypertension alerts`,
-  clevBpAlerts === 0 && clevSystolicHigh > 0,
-  `${clevSystolicHigh} patients have resting systolic >=140 but no diastolic exists in source`);
-check('Cleveland: exercise-max HR raises tachycardia alerts (mapping caveat recorded)',
-  clevTachyAlerts > 0, `patients flagged=${clevTachyAlerts} (thalach is max exercise HR, see fixture note)`);
+check('FIXED: systolic-only BP alerts fire for every systolic >=140 (crisis >=180)',
+  clevBpAlerts === clevSystolicHigh && clevCrisis === clevSystolicCrisis,
+  `hypertension-or-crisis ${clevBpAlerts}/${clevSystolicHigh}; crisis ${clevCrisis}/${clevSystolicCrisis}`);
+check('FIXED: exercise-max HR locally coded — zero false tachycardia alerts',
+  clevTachyAlerts === 0, 'thalach uses local max-heart-rate-exercise code (converter)');
 
 // --- Diabetes (442) ---
 const diabSummaries = await batchAll(cohorts.diabetes.patients.map((p) => p.id), 'Diabetes');
@@ -273,9 +276,14 @@ for (const p of cohorts.diabetes.patients) {
   if ((b.entry ?? []).some((e) => e.resource.code?.coding?.[0]?.code === 'E11.9')) diabCondOk += 1;
 }
 check('Diabetes: E11.9 condition served for all 442', diabCondOk === 442, `ok=${diabCondOk}`);
-check(`LIMITATION (documented): no BMI/obesity alert exists in coordinator`,
-  ![...alertHistogram.keys()].some((c) => /obes|bmi|weight/i.test(c)) && diabObese > 0,
-  `${diabObese} patients have BMI >= 30; alert codes present: ${[...alertHistogram.keys()].join(', ') || '(none)'}`);
+{
+  const diabObesityAlerts = [...diabSummaries.values()].filter((s) => s.alerts.some((a) => a.code === 'obesity')).length;
+  const diabMapLow = diabRows.filter((r) => Number(r.bp) < 65).length;
+  const diabLowMapAlerts = [...diabSummaries.values()].filter((s) => s.alerts.some((a) => a.code === 'low_map')).length;
+  check('FIXED: BMI >=30 raises obesity alerts; MAP <65 raises low_map',
+    diabObesityAlerts === diabObese && diabLowMapAlerts === diabMapLow,
+    `obesity ${diabObesityAlerts}/${diabObese}; low_map ${diabLowMapAlerts}/${diabMapLow}`);
+}
 
 // --- Breast (569) ---
 const breastSummaries = await batchAll(cohorts.breast.patients.map((p) => p.id), 'Breast');
@@ -378,6 +386,27 @@ await battery('cp1 typical angina + disease', firstOf('cp1+disease'), ['typical 
 await battery('cp2 atypical angina', firstOf('cp2+disease') ?? firstOf('cp2-healthy'), ['atypical chest pain'], { floorPkg: 'SEMI_URGENT', floorApi: 'SEMI_URGENT', floorAi: 'URGENT' });
 await battery('cp3 non-anginal + healthy (informational)', firstOf('cp3-healthy'), ['non-anginal chest pain'], { floorPkg: 'ROUTINE', floorApi: 'ROUTINE', floorAi: 'ROUTINE', notEmergent: false });
 await battery('cp4 asymptomatic + disease (silent ischemia)', firstOf('cp4+disease'), ['no chest pain'], { floorPkg: 'ROUTINE', floorApi: 'ROUTINE', floorAi: 'ROUTINE', notEmergent: true });
+
+async function apiVitalsUrgency(vitals) {
+  const res = await fetch(`${apiBase}/triage/preview`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symptoms: ['mild cough'], patientContext: { age: 50, vitals } }),
+  });
+  return (await res.json()).triage?.urgency ?? 'ERR';
+}
+check('API vitals floor: HR 145 + mild cough → URGENT', (await apiVitalsUrgency({ hr: 145 })) === 'URGENT');
+check('API vitals floor: BP 185/120 + mild cough → URGENT', (await apiVitalsUrgency({ bp: '185/120' })) === 'URGENT');
+check('API vitals floor: SpO2 88 + mild cough → EMERGENT', (await apiVitalsUrgency({ oxygenSaturation: 88 })) === 'EMERGENT');
+check('API vitals floor: normal vitals + mild cough stays ROUTINE', (await apiVitalsUrgency({ hr: 72, bp: '118/76' })) === 'ROUTINE');
+const aiVitals = await aiAgent.analyzeSymptoms({ symptoms: ['mild cough'], patientContext: { age: 50, vitals: { heartRate: 145 } } });
+check('AI-core vitals floor: HR 145 + mild cough → URGENT', aiVitals.urgency === 'URGENT', aiVitals.urgency);
+const pkgVitals = await pkgAgent.assessTriage({
+  patient_id: 'vitals-floor-check',
+  symptoms: [{ description: 'mild cough', severity: 'moderate', onset: 'gradual' }],
+  vital_signs: { heart_rate: 145 },
+  context: { reported_by: 'patient', timestamp: new Date().toISOString() },
+});
+check('Package vitals floor: HR 145 + mild cough → >=URGENT', pkgVitals.ok && rank4[pkgVitals.value.urgency] >= rank4.URGENT, pkgVitals.ok ? pkgVitals.value.urgency : pkgVitals.error.message);
 
 // ---------------------------------------------------------------------------
 apiServer.close();
