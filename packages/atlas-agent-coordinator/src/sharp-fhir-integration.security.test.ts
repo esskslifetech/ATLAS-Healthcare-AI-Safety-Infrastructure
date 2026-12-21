@@ -65,3 +65,49 @@ describe('SHARPFhirIntegration.getFHIRAuthorization token disclosure', () => {
     await expect(integration.getPatientData('patient-1')).rejects.toThrow(/not authorized/i);
   });
 });
+
+/**
+ * Regression tests for calculateAge: date-shifted research extracts (e.g.
+ * MIMIC demo years 2150+) produce future birthDates; age must be null
+ * there, never a negative number.
+ */
+describe('SHARPFhirIntegration patient age derivation', () => {
+  const makeIntegrationWithPatients = (patients: Record<string, unknown>) =>
+    new SHARPFhirIntegration({
+      fhirBaseUrl: 'http://127.0.0.1:9/baseR4', // gateway is faked; never contacted
+      sessionSecret: 'coordinator-age-test-secret-0123456789',
+      gateway: {
+        readPatient: async (patientId: string) => patients[patientId],
+        searchObservations: async () => [],
+        searchMedicationRequests: async () => [],
+        searchConditions: async () => [],
+      },
+    });
+
+  it('returns null age for a future birthDate instead of a negative age', async () => {
+    const integration = makeIntegrationWithPatients({
+      'future-patient': { id: 'future-patient', resourceType: 'Patient', gender: 'female', birthDate: '2150-01-01' },
+    });
+    integration.initializeSHARPSession('future-patient', 'session-1');
+    const summary = await integration.getPatientSummary('future-patient');
+    expect(summary.patient.age).toBeNull();
+  });
+
+  it('computes a correct age for an ordinary past birthDate', async () => {
+    const integration = makeIntegrationWithPatients({
+      'past-patient': { id: 'past-patient', resourceType: 'Patient', gender: 'male', birthDate: '1990-01-01' },
+    });
+    integration.initializeSHARPSession('past-patient', 'session-1');
+    const summary = await integration.getPatientSummary('past-patient');
+    expect(summary.patient.age).toBe(new Date().getUTCFullYear() - 1990);
+  });
+
+  it('returns null age when birthDate is absent', async () => {
+    const integration = makeIntegrationWithPatients({
+      'dateless-patient': { id: 'dateless-patient', resourceType: 'Patient', gender: 'female' },
+    });
+    integration.initializeSHARPSession('dateless-patient', 'session-1');
+    const summary = await integration.getPatientSummary('dateless-patient');
+    expect(summary.patient.age).toBeNull();
+  });
+});

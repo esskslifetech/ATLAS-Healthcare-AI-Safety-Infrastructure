@@ -2133,6 +2133,13 @@ function calculateAge(birthDate?: string): number | null {
     return null;
   }
 
+  // Future birthDates occur in date-shifted research extracts (e.g. MIMIC
+  // demo years 2150+) and data-quality errors; age is undefined there,
+  // not negative.
+  if (birth.getTime() > Date.now()) {
+    return null;
+  }
+
   const now = new Date();
   let age = now.getUTCFullYear() - birth.getUTCFullYear();
   const monthDiff = now.getUTCMonth() - birth.getUTCMonth();
